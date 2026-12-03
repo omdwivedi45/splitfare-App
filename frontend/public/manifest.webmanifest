@@ -1,0 +1,9 @@
+{
+  "name": "SplitFare — Share the Ride",
+  "short_name": "SplitFare",
+  "start_url": "/dashboard",
+  "display": "standalone",
+  "background_color": "#f5f6fa",
+  "theme_color": "#5046e5",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

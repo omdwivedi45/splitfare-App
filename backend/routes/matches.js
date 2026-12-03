@@ -8,6 +8,7 @@ router.get('/pending', auth, async (req, res) => {
   try {
     const rides = await Ride.find({
       postedBy: req.user._id,
+      status: { $in: ['posted', 'matched'] },
       'matches.status': 'pending'
     }).populate('matches.user', 'name phone avatar rating totalRides verificationStatus');
     const pending = [];

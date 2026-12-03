@@ -1,167 +1,246 @@
 import { useState } from 'react'
-import { useAuth } from '../utils/AuthContext'
-import api from '../utils/api'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import styles from './Profile.module.css'
+import { useAuth } from '../utils/AuthContext'
+import { useTheme } from '../utils/ThemeContext'
+import api from '../utils/api'
+import Icon from '../components/Icon'
+import LocationInput from '../components/LocationInput'
+import { Avatar, ImageUpload, Stars } from '../components/ui'
+import { inr, errMsg, compressImage, shortPlace, fmtDate } from '../utils/helpers'
+
+const TABS = [
+  { id: 'profile', label: 'Profile', icon: 'user' },
+  { id: 'places', label: 'Saved places', icon: 'bookmark' },
+  { id: 'verify', label: 'Verification', icon: 'shield' },
+  { id: 'safety', label: 'Safety', icon: 'heart' },
+  { id: 'settings', label: 'Settings', icon: 'lock' },
+]
 
 export default function Profile() {
-  const { user, updateUser } = useAuth()
-  const [tab, setTab] = useState('profile')
+  const { user, updateUser, logout } = useAuth()
+  const { mode, setMode } = useTheme()
+  const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
+  const tab = TABS.some(t => t.id === params.get('tab')) ? params.get('tab') : 'profile'
   const [saving, setSaving] = useState(false)
   const [form, setForm] = useState({
-    name: user?.name || '', phone: user?.phone || '', city: user?.city || '',
-    address: user?.address || '', state: user?.state || '', upiId: user?.upiId || '',
-    emergencyContact: user?.emergencyContact || { name: '', phone: '', relation: '' }
+    name: user.name || '', phone: user.phone || '', city: user.city || '', state: user.state || '',
+    address: user.address || '', upiId: user.upiId || '', bio: user.bio || '',
   })
-  const [verForm, setVerForm] = useState({ govIdType: 'aadhar', govIdNumber: '', govIdImage: '', selfieImage: '' })
-
+  const [ec, setEc] = useState({ name: '', phone: '', relation: '', ...(user.emergencyContact || {}) })
+  const [places, setPlaces] = useState(user.savedPlaces || [])
+  const [newPlace, setNewPlace] = useState({ label: 'Home', place: null })
+  const [ver, setVer] = useState({ govIdType: 'aadhar', govIdNumber: '', govIdImage: '', selfieImage: '' })
+  const [pw, setPw] = useState({ currentPassword: '', newPassword: '', confirm: '' })
   const set = k => e => setForm({ ...form, [k]: e.target.value })
 
-  const saveProfile = async (e) => {
-    e.preventDefault()
+  const save = async (payload, msg = 'Saved ✅') => {
     setSaving(true)
     try {
-      const res = await api.put('/auth/update-profile', form)
+      const res = await api.put('/auth/update-profile', payload)
       updateUser(res.data.user)
-      toast.success('Profile updated ✅')
-    } catch { toast.error('Failed to save') } finally { setSaving(false) }
+      toast.success(msg)
+      return true
+    } catch (err) { toast.error(errMsg(err, 'Could not save')); return false } finally { setSaving(false) }
+  }
+
+  const changeAvatar = async (e) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    try { await save({ avatar: await compressImage(file, 400, 0.82) }, 'Photo updated') } catch (err) { toast.error(err.message) }
+    e.target.value = ''
+  }
+
+  const addPlace = async () => {
+    if (!newPlace.place) return toast.error('Search and pick a place first')
+    const label = newPlace.label.trim() || 'Saved'
+    const next = [...places.filter(p => p.label.toLowerCase() !== label.toLowerCase()), { label, address: newPlace.place.address, lat: newPlace.place.lat, lng: newPlace.place.lng, city: newPlace.place.city }]
+    if (await save({ savedPlaces: next }, `${label} saved`)) { setPlaces(next); setNewPlace({ label: '', place: null }) }
+  }
+  const removePlace = async (label) => {
+    const next = places.filter(p => p.label !== label)
+    if (await save({ savedPlaces: next }, 'Removed')) setPlaces(next)
   }
 
   const submitVerification = async (e) => {
     e.preventDefault()
+    if (!ver.govIdImage) return toast.error('Upload a photo of your ID')
     setSaving(true)
     try {
-      const res = await api.put('/auth/submit-verification', verForm)
+      const res = await api.put('/auth/submit-verification', ver)
       updateUser(res.data.user)
-      toast.success('Verification submitted! Admin will review within 24 hrs.')
-    } catch { toast.error('Failed to submit') } finally { setSaving(false) }
+      toast.success(res.data.message)
+    } catch (err) { toast.error(errMsg(err)) } finally { setSaving(false) }
   }
 
-  const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' })
   const changePw = async (e) => {
     e.preventDefault()
+    if (pw.newPassword !== pw.confirm) return toast.error('New passwords do not match')
     setSaving(true)
     try {
-      await api.post('/auth/change-password', pwForm)
+      await api.post('/auth/change-password', { currentPassword: pw.currentPassword, newPassword: pw.newPassword })
       toast.success('Password changed ✅')
-      setPwForm({ currentPassword: '', newPassword: '' })
-    } catch (err) { toast.error(err.response?.data?.message || 'Failed') } finally { setSaving(false) }
+      setPw({ currentPassword: '', newPassword: '', confirm: '' })
+    } catch (err) { toast.error(errMsg(err)) } finally { setSaving(false) }
   }
 
-  const tabs = [
-    { id: 'profile', label: '👤 Profile' },
-    { id: 'verify', label: '🛡️ Verification' },
-    { id: 'security', label: '🔒 Security' },
-  ]
-
-  const verStatus = { pending: { pill: 'pill-amber', text: '⏳ Pending Review' }, approved: { pill: 'pill-green', text: '✅ Verified' }, rejected: { pill: 'pill-red', text: '❌ Rejected' } }
+  const verState = user.verificationStatus === 'approved' ? 'approved' : !user.govIdType ? 'none' : user.verificationStatus
+  const completeness = [user.avatar, user.upiId, user.city, user.emergencyContact?.phone, user.govIdType || user.verificationStatus === 'approved', user.bio].filter(Boolean).length
+  const pct = Math.round((completeness / 6) * 100)
 
   return (
-    <div className="page">
-      <div className="container" style={{ paddingTop: 40, paddingBottom: 60, maxWidth: 800 }}>
-        <div className="section-tag">Account</div>
-        <h1 className="section-title">Your Profile</h1>
-
-        {/* Profile header card */}
-        <div className={`card ${styles.profileHero}`}>
-          <div className={styles.heroOrb} />
-          <div className={styles.avatarWrap}>
-            <div className={styles.bigAvatar}>{user?.avatar ? <img src={user.avatar} alt="" /> : user?.name?.[0]}</div>
-          </div>
-          <div className={styles.heroInfo}>
-            <h2 style={{ fontFamily: 'Syne, sans-serif', fontWeight: 800, fontSize: '1.4rem' }}>{user?.name}</h2>
-            <p style={{ color: 'var(--text2)', fontSize: '0.88rem', marginTop: 4 }}>{user?.email} · {user?.phone}</p>
-            <div className={styles.heroStats}>
-              {[
-                { v: user?.totalRides || 0, l: 'Rides' },
-                { v: `₹${user?.totalSavings || 0}`, l: 'Saved' },
-                { v: user?.rating?.toFixed(1) || '5.0', l: 'Rating' },
-                { v: `${(user?.co2Saved || 0).toFixed(1)}kg`, l: 'CO₂ ↓' },
-              ].map((s, i) => <div key={i} className={styles.heroStat}><div className={styles.heroStatVal}>{s.v}</div><div className={styles.heroStatLabel}>{s.l}</div></div>)}
+    <div className="content narrow" style={{ padding: 0 }}>
+      {/* Header card */}
+      <div className="card card-pad mb-24 rise" style={{ background: 'var(--grad-soft)' }}>
+        <div className="row" style={{ gap: 18, flexWrap: 'wrap' }}>
+          <label style={{ position: 'relative', cursor: 'pointer' }} title="Change photo">
+            <Avatar user={user} size={84} ring />
+            <span className="icon-btn" style={{ position: 'absolute', right: -4, bottom: -4, width: 32, height: 32, background: 'var(--primary)', color: '#fff', borderRadius: '50%', border: '3px solid var(--surface)' }}><Icon name="camera" size={15} /></span>
+            <input type="file" accept="image/*" onChange={changeAvatar} style={{ display: 'none' }} />
+          </label>
+          <div className="grow" style={{ minWidth: 200 }}>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <h1 style={{ fontSize: '1.5rem' }}>{user.name}</h1>
+              {user.verificationStatus === 'approved' && <span className="pill pill-info"><Icon name="shield" size={12} />Verified</span>}
+              <span className="pill pill-neutral">{user.role}</span>
+            </div>
+            <div className="small muted">{user.email} · {user.phone}</div>
+            <div className="row small mt-8" style={{ gap: 14, flexWrap: 'wrap' }}>
+              <Stars value={user.rating} count={user.ratingCount} />
+              <span className="muted">{user.totalRides || 0} trips</span>
+              <span className="muted">{inr(user.totalSavings)} saved</span>
+              <span className="muted">Member since {fmtDate(user.createdAt)}</span>
             </div>
           </div>
-          <div>
-            <span className={`pill ${verStatus[user?.verificationStatus]?.pill || 'pill-amber'}`}>{verStatus[user?.verificationStatus]?.text || '⏳ Pending'}</span>
-          </div>
+          <Link to={`/u/${user._id}`} className="btn btn-outline btn-sm"><Icon name="eye" size={15} />Public view</Link>
         </div>
-
-        {/* Tabs */}
-        <div className={styles.tabs}>
-          {tabs.map(t => <button key={t.id} className={`${styles.tab} ${tab === t.id ? styles.active : ''}`} onClick={() => setTab(t.id)}>{t.label}</button>)}
-        </div>
-
-        {/* Profile Tab */}
-        {tab === 'profile' && (
-          <div className={`card ${styles.tabCard}`}>
-            <form onSubmit={saveProfile}>
-              <div className="grid-2">
-                <div className="form-group"><label className="form-label">Full Name</label><input className="form-input" value={form.name} onChange={set('name')} required /></div>
-                <div className="form-group"><label className="form-label">Phone</label><input className="form-input" value={form.phone} onChange={set('phone')} /></div>
-                <div className="form-group"><label className="form-label">City</label><input className="form-input" placeholder="Bhopal" value={form.city} onChange={set('city')} /></div>
-                <div className="form-group"><label className="form-label">State</label><input className="form-input" placeholder="Madhya Pradesh" value={form.state} onChange={set('state')} /></div>
-              </div>
-              <div className="form-group"><label className="form-label">Address</label><input className="form-input" placeholder="Street, Area" value={form.address} onChange={set('address')} /></div>
-              <div className="form-group"><label className="form-label">UPI ID (VPA) for Direct Payments</label><input className="form-input" placeholder="e.g. 9000000000@upi or drivername@okaxis" value={form.upiId} onChange={set('upiId')} /></div>
-
-              <div style={{ marginTop: 8, marginBottom: 20, fontFamily: 'Syne, sans-serif', fontWeight: 700, fontSize: '0.95rem' }}>Emergency Contact</div>
-              <div className="grid-3">
-                <div className="form-group"><label className="form-label">Name</label><input className="form-input" placeholder="Contact name" value={form.emergencyContact.name} onChange={e => setForm({...form, emergencyContact:{...form.emergencyContact, name: e.target.value}})} /></div>
-                <div className="form-group"><label className="form-label">Phone</label><input className="form-input" placeholder="Phone" value={form.emergencyContact.phone} onChange={e => setForm({...form, emergencyContact:{...form.emergencyContact, phone: e.target.value}})} /></div>
-                <div className="form-group"><label className="form-label">Relation</label><input className="form-input" placeholder="Father, Friend..." value={form.emergencyContact.relation} onChange={e => setForm({...form, emergencyContact:{...form.emergencyContact, relation: e.target.value}})} /></div>
-              </div>
-              <button className="btn btn-primary" type="submit" disabled={saving}>{saving ? <><span className="spinner" /> Saving...</> : 'Save Changes'}</button>
-            </form>
-          </div>
-        )}
-
-        {/* Verification Tab */}
-        {tab === 'verify' && (
-          <div className={`card ${styles.tabCard}`}>
-            {user?.verificationStatus === 'approved'
-              ? <div style={{ textAlign: 'center', padding: '40px 20px' }}><div style={{ fontSize: '3rem', marginBottom: 16 }}>✅</div><h3 style={{ fontFamily: 'Syne, sans-serif' }}>You're Verified!</h3><p style={{ color: 'var(--text2)', marginTop: 8 }}>Your identity has been confirmed by our admin team.</p></div>
-              : <form onSubmit={submitVerification}>
-                  <p style={{ color: 'var(--text2)', fontSize: '0.88rem', marginBottom: 28, lineHeight: 1.6 }}>Submit a government-issued ID and a selfie for identity verification. Verified users get a ✓ badge and higher trust scores.</p>
-                  <div className="grid-2">
-                    <div className="form-group">
-                      <label className="form-label">ID Type</label>
-                      <select className="form-input" value={verForm.govIdType} onChange={e => setVerForm({...verForm, govIdType: e.target.value})}>
-                        <option value="aadhar">Aadhaar Card</option>
-                        <option value="pan">PAN Card</option>
-                        <option value="dl">Driving Licence</option>
-                      </select>
-                    </div>
-                    <div className="form-group">
-                      <label className="form-label">ID Number</label>
-                      <input className="form-input" placeholder="XXXX XXXX XXXX" value={verForm.govIdNumber} onChange={e => setVerForm({...verForm, govIdNumber: e.target.value})} required />
-                    </div>
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Government ID Image URL (Cloudinary)</label>
-                    <input className="form-input" placeholder="https://res.cloudinary.com/..." value={verForm.govIdImage} onChange={e => setVerForm({...verForm, govIdImage: e.target.value})} required />
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text3)', marginTop: 6 }}>Upload to Cloudinary first, paste the URL here</div>
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Selfie Image URL (Cloudinary)</label>
-                    <input className="form-input" placeholder="https://res.cloudinary.com/..." value={verForm.selfieImage} onChange={e => setVerForm({...verForm, selfieImage: e.target.value})} />
-                  </div>
-                  <button className="btn btn-primary" type="submit" disabled={saving}>{saving ? <><span className="spinner" /> Submitting...</> : 'Submit for Verification'}</button>
-                </form>
-            }
-          </div>
-        )}
-
-        {/* Security Tab */}
-        {tab === 'security' && (
-          <div className={`card ${styles.tabCard}`}>
-            <form onSubmit={changePw}>
-              <h3 style={{ fontFamily: 'Syne, sans-serif', fontWeight: 700, marginBottom: 24 }}>Change Password</h3>
-              <div className="form-group"><label className="form-label">Current Password</label><input className="form-input" type="password" value={pwForm.currentPassword} onChange={e => setPwForm({...pwForm, currentPassword: e.target.value})} required /></div>
-              <div className="form-group"><label className="form-label">New Password</label><input className="form-input" type="password" value={pwForm.newPassword} onChange={e => setPwForm({...pwForm, newPassword: e.target.value})} required minLength={6} /></div>
-              <button className="btn btn-primary" type="submit" disabled={saving}>{saving ? <><span className="spinner" /> Updating...</> : 'Change Password'}</button>
-            </form>
+        {pct < 100 && (
+          <div className="mt-16">
+            <div className="between tiny bold mb-8"><span>Profile {pct}% complete</span><span className="faint">Complete profiles get accepted faster</span></div>
+            <div style={{ height: 6, borderRadius: 6, background: 'var(--surface-3)' }}><div style={{ width: `${pct}%`, height: '100%', borderRadius: 6, background: 'var(--grad)' }} /></div>
           </div>
         )}
       </div>
+
+      <div className="tabs">
+        {TABS.map(t => <button key={t.id} className={`tab ${tab === t.id ? 'on' : ''}`} onClick={() => setParams(t.id === 'profile' ? {} : { tab: t.id })}><Icon name={t.icon} size={16} />{t.label}</button>)}
+      </div>
+
+      {tab === 'profile' && (
+        <form className="card card-pad" onSubmit={e => { e.preventDefault(); save(form, 'Profile updated ✅') }}>
+          <div className="form-grid">
+            <div className="field"><label className="label">Full name</label><input className="input" value={form.name} onChange={set('name')} required /></div>
+            <div className="field"><label className="label">Mobile</label><input className="input" inputMode="numeric" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })} /></div>
+            <div className="field"><label className="label">City</label><input className="input" placeholder="Bhopal" value={form.city} onChange={set('city')} /></div>
+            <div className="field"><label className="label">State</label><input className="input" placeholder="Madhya Pradesh" value={form.state} onChange={set('state')} /></div>
+          </div>
+          <div className="field"><label className="label">About you <span className="faint">(shown to co-travellers)</span></label><textarea className="input" maxLength={240} placeholder="e.g. Software engineer, daily MP Nagar ↔ Hinjewadi. Love music, hate traffic." value={form.bio} onChange={set('bio')} style={{ minHeight: 70 }} /></div>
+          <div className="field">
+            <label className="label">UPI ID — to receive ride payments</label>
+            <div className="input-icon"><Icon name="wallet" size={18} /><input className="input mono" placeholder="yourname@okaxis" value={form.upiId} onChange={e => setForm({ ...form, upiId: e.target.value.trim() })} /></div>
+            <div className="hint">Riders scan a QR generated from this ID. Money goes straight to your bank.</div>
+          </div>
+          <button className="btn btn-primary" disabled={saving}>{saving ? <span className="spinner" /> : 'Save changes'}</button>
+        </form>
+      )}
+
+      {tab === 'places' && (
+        <div className="stack">
+          <div className="card">
+            {places.length === 0 ? <div className="empty" style={{ padding: 28 }}><p className="small">Save Home, Work or College to fill routes in one tap.</p></div>
+              : places.map(p => (
+                <div key={p.label} className="list-row">
+                  <div className="list-icon tone-primary"><Icon name={p.label.toLowerCase() === 'home' ? 'home' : p.label.toLowerCase() === 'work' ? 'briefcase' : 'bookmark'} /></div>
+                  <div className="grow"><div className="bold small">{p.label}</div><div className="tiny faint truncate">{shortPlace(p.address)}</div></div>
+                  <button className="icon-btn" onClick={() => removePlace(p.label)} aria-label="Remove"><Icon name="trash" size={17} /></button>
+                </div>
+              ))}
+          </div>
+          <div className="card card-pad">
+            <div className="bold mb-16">Add a place</div>
+            <div className="chips mb-16">{['Home', 'Work', 'College', 'Gym'].map(l => <span key={l} className={`chip ${newPlace.label === l ? 'on' : ''}`} onClick={() => setNewPlace({ ...newPlace, label: l })}>{l}</span>)}</div>
+            <div className="field"><label className="label">Label</label><input className="input" value={newPlace.label} onChange={e => setNewPlace({ ...newPlace, label: e.target.value })} maxLength={20} /></div>
+            <div className="field"><label className="label">Location</label><LocationInput value={newPlace.place} onChange={p => setNewPlace(n => ({ ...n, place: p }))} placeholder="Search address…" /></div>
+            <button className="btn btn-primary" onClick={addPlace} disabled={saving}><Icon name="plus" size={16} />Save place</button>
+          </div>
+        </div>
+      )}
+
+      {tab === 'verify' && (
+        <div className="card card-pad">
+          {verState === 'approved' ? (
+            <div className="empty"><div className="empty-ic" style={{ background: 'var(--success-soft)', color: 'var(--success)' }}><Icon name="shield" size={28} /></div><h3>You're verified</h3><p>Your profile shows a verified badge to every co-traveller.</p></div>
+          ) : verState === 'pending' ? (
+            <div className="empty"><div className="empty-ic" style={{ background: 'var(--warning-soft)', color: 'var(--warning)' }}><Icon name="clock" size={28} /></div><h3>Under review</h3><p>We received your documents. Verification usually completes within 24 hours.</p></div>
+          ) : (
+            <form onSubmit={submitVerification}>
+              {verState === 'rejected' && <div className="banner danger mb-16"><Icon name="alert" />Your previous submission was rejected. Please upload clear, readable photos.</div>}
+              <p className="muted small mb-16">Upload a government ID. It is only visible to the SplitFare admin team and never shown to other users.</p>
+              <div className="form-grid">
+                <div className="field"><label className="label">ID type</label>
+                  <select className="input" value={ver.govIdType} onChange={e => setVer({ ...ver, govIdType: e.target.value })}>
+                    <option value="aadhar">Aadhaar card</option><option value="pan">PAN card</option><option value="dl">Driving licence</option>
+                  </select>
+                </div>
+                <div className="field"><label className="label">ID number</label><input className="input mono" placeholder="XXXX XXXX XXXX" value={ver.govIdNumber} onChange={e => setVer({ ...ver, govIdNumber: e.target.value })} required /></div>
+              </div>
+              <div className="grid g-2 mb-16">
+                <div><div className="label">Photo of ID</div><ImageUpload label="Upload ID photo" value={ver.govIdImage} onChange={v => setVer({ ...ver, govIdImage: v })} /></div>
+                <div><div className="label">Selfie <span className="faint">(optional)</span></div><ImageUpload label="Upload selfie" value={ver.selfieImage} onChange={v => setVer({ ...ver, selfieImage: v })} maxSize={700} /></div>
+              </div>
+              <button className="btn btn-primary" disabled={saving}>{saving ? <span className="spinner" /> : <><Icon name="shield" size={16} />Submit for verification</>}</button>
+            </form>
+          )}
+        </div>
+      )}
+
+      {tab === 'safety' && (
+        <div className="stack">
+          <form className="card card-pad" onSubmit={e => { e.preventDefault(); save({ emergencyContact: ec }, 'Emergency contact saved') }}>
+            <div className="bold mb-8">Emergency contact</div>
+            <p className="small muted mb-16">When you press SOS during a ride, we offer to call this person right away.</p>
+            <div className="form-grid">
+              <div className="field"><label className="label">Name</label><input className="input" value={ec.name || ''} onChange={e => setEc({ ...ec, name: e.target.value })} /></div>
+              <div className="field"><label className="label">Phone</label><input className="input" inputMode="tel" value={ec.phone || ''} onChange={e => setEc({ ...ec, phone: e.target.value })} /></div>
+            </div>
+            <div className="field"><label className="label">Relation</label><div className="chips">{['Parent', 'Spouse', 'Sibling', 'Friend'].map(r => <span key={r} className={`chip ${ec.relation === r ? 'on' : ''}`} onClick={() => setEc({ ...ec, relation: r })}>{r}</span>)}</div></div>
+            <button className="btn btn-primary" disabled={saving}>{saving ? <span className="spinner" /> : 'Save contact'}</button>
+          </form>
+          <div className="card card-pad stack-sm">
+            <div className="bold">Safety tips</div>
+            {['Match the number plate and driver photo before boarding.', 'Share your 4-digit OTP only with the driver, in person.', 'Use "Share" on the ride page to send your trip to family.', 'Press SOS on the ride page if you ever feel unsafe — it alerts our team with your location.'].map(t => (
+              <div key={t} className="row small" style={{ alignItems: 'flex-start', gap: 10 }}><Icon name="check" size={16} style={{ color: 'var(--success)', marginTop: 2, flexShrink: 0 }} />{t}</div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === 'settings' && (
+        <div className="stack">
+          <div className="card card-pad">
+            <div className="bold mb-16">Appearance</div>
+            <div className="seg" style={{ maxWidth: 420 }}>
+              {[['light', 'sun', 'Light'], ['dark', 'moon', 'Dark'], ['system', 'monitor', 'Auto']].map(([m, ic, l]) => (
+                <button key={m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)}><Icon name={ic} size={16} />{l}</button>
+              ))}
+            </div>
+          </div>
+          <form className="card card-pad" onSubmit={changePw}>
+            <div className="bold mb-16">Change password</div>
+            <div className="field"><label className="label">Current password</label><input className="input" type="password" autoComplete="current-password" value={pw.currentPassword} onChange={e => setPw({ ...pw, currentPassword: e.target.value })} required /></div>
+            <div className="form-grid">
+              <div className="field"><label className="label">New password</label><input className="input" type="password" autoComplete="new-password" minLength={6} value={pw.newPassword} onChange={e => setPw({ ...pw, newPassword: e.target.value })} required /></div>
+              <div className="field"><label className="label">Confirm new password</label><input className="input" type="password" autoComplete="new-password" value={pw.confirm} onChange={e => setPw({ ...pw, confirm: e.target.value })} required /></div>
+            </div>
+            <button className="btn btn-primary" disabled={saving}>{saving ? <span className="spinner" /> : 'Update password'}</button>
+          </form>
+          <div className="card card-pad between" style={{ flexWrap: 'wrap' }}>
+            <span className="small muted">Signed in as <b>{user.email}</b></span>
+            <button className="btn btn-danger" onClick={() => { logout(); navigate('/') }}><Icon name="logout" size={16} />Log out</button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

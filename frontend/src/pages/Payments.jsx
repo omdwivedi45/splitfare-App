@@ -1,289 +1,129 @@
-import { useState, useEffect } from 'react'
-import { useAuth } from '../utils/AuthContext'
-import api from '../utils/api'
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import styles from './Payments.module.css'
+import { useAuth } from '../utils/AuthContext'
+import { useSocketEvent } from '../utils/SocketContext'
+import api from '../utils/api'
+import Icon from '../components/Icon'
+import UpiPayModal from '../components/UpiPayModal'
+import { Avatar, Empty, Skeletons, StatTile, StatusPill } from '../components/ui'
+import { inr, fmtDate, errMsg, downloadCSV } from '../utils/helpers'
 
 export default function Payments() {
   const { user } = useAuth()
-  const [payments, setPayments] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [modalOpen, setModalOpen] = useState(false)
-  const [activePayment, setActivePayment] = useState(null) // upi details
-  const [utrCode, setUtrCode] = useState('')
-  const [confirmingId, setConfirmingId] = useState('')
+  const [payments, setPayments] = useState(null)
+  const [filter, setFilter] = useState('all')
+  const [payId, setPayId] = useState(null)
+  const [busy, setBusy] = useState('')
 
-  const fetchPayments = () => {
-    setLoading(true)
-    api.get('/payments/my')
-      .then(r => setPayments(r.data.payments))
-      .finally(() => setLoading(false))
+  const load = () => api.get('/payments/my').then(r => setPayments(r.data.payments)).catch(() => setPayments([]))
+  useEffect(() => { load() }, [])
+  useSocketEvent('notification', (n) => { if (n.type?.startsWith('payment')) load() })
+
+  const mine = (p) => String(p.payer?._id) === String(user._id)
+  const list = payments || []
+  const sum = (arr) => arr.reduce((a, p) => a + p.amount, 0)
+  const paid = sum(list.filter(p => mine(p) && p.status === 'paid'))
+  const received = sum(list.filter(p => !mine(p) && p.status === 'paid'))
+  const owe = list.filter(p => mine(p) && p.status === 'created')
+  const toConfirm = list.filter(p => !mine(p) && p.status === 'pending_confirmation')
+  const toCollect = list.filter(p => !mine(p) && ['created', 'pending_confirmation'].includes(p.status))
+
+  const filtered = list.filter(p => {
+    if (filter === 'pay') return mine(p) && ['created', 'pending_confirmation'].includes(p.status)
+    if (filter === 'collect') return !mine(p) && ['created', 'pending_confirmation'].includes(p.status)
+    if (filter === 'done') return p.status === 'paid'
+    return p.status !== 'failed' || filter === 'all'
+  })
+
+  const act = async (key, fn, msg) => {
+    setBusy(key)
+    try { await fn(); toast.success(msg); load() } catch (err) { toast.error(errMsg(err)) } finally { setBusy('') }
   }
 
-  useEffect(() => {
-    fetchPayments()
-  }, [])
-
-  const statusColor = { 
-    created: 'amber', 
-    pending_confirmation: 'amber', 
-    paid: 'green', 
-    failed: 'red', 
-    refunded: 'purple' 
-  }
-
-  const copyToClipboard = (text) => {
-    navigator.clipboard.writeText(text)
-    toast.success('UPI ID copied to clipboard! 📋')
-  }
-
-  const initiatePayment = async (rideId) => {
-    try {
-      const res = await api.post('/payments/initiate', { rideId })
-      setActivePayment(res.data)
-      setUtrCode(res.data.upiTxnId || '')
-      setModalOpen(true)
-    } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to initiate payment')
-    }
-  }
-
-  const submitUpiReference = async (e) => {
-    e.preventDefault()
-    if (!/^\d{12}$/.test(utrCode)) {
-      return toast.error('UPI reference code (UTR) must be exactly 12 digits.')
-    }
-    try {
-      await api.post('/payments/submit-reference', {
-        paymentId: activePayment.paymentId,
-        upiTxnId: utrCode
-      })
-      toast.success('UTR submitted successfully! Pending driver confirmation.')
-      setModalOpen(false)
-      fetchPayments()
-    } catch (err) {
-      toast.error(err.response?.data?.message || 'Verification submit failed')
-    }
-  }
-
-  const confirmReceipt = async (paymentId) => {
-    setConfirmingId(paymentId)
-    try {
-      await api.post(`/payments/confirm/${paymentId}`)
-      toast.success('Payment marked as paid! Savings rewarded. 🎉')
-      fetchPayments()
-    } catch (err) {
-      toast.error(err.response?.data?.message || 'Confirmation failed')
-    } finally {
-      setConfirmingId('')
-    }
-  }
-
-  // Filter incoming claims (payments current user received but needs to confirm)
-  const incomingClaims = payments.filter(p => 
-    p.receiver?._id === user?._id && 
-    p.status === 'pending_confirmation'
-  )
-
-  const totalPaid = payments.filter(p => p.status === 'paid' && p.payer?._id === user?._id).reduce((s, p) => s + p.amount, 0)
-  const totalReceived = payments.filter(p => p.status === 'paid' && p.receiver?._id === user?._id).reduce((s, p) => s + p.amount, 0)
+  const exportCsv = () => downloadCSV(`splitfare-payments-${new Date().toISOString().slice(0, 10)}.csv`, list.map(p => ({
+    Date: fmtDate(p.createdAt), Route: `${p.ride?.origin?.city || ''} → ${p.ride?.destination?.city || ''}`,
+    Direction: mine(p) ? 'Paid' : 'Received', Counterparty: mine(p) ? p.receiver?.name : p.payer?.name,
+    Amount: p.amount, Method: p.method, Status: p.status, UTR: p.upiTxnId || '',
+  })))
 
   return (
-    <div className="page">
-      <div className="container" style={{ paddingTop: 40, paddingBottom: 60 }}>
-        <div className="section-tag">Payments</div>
-        <h1 className="section-title">Transaction History</h1>
+    <div>
+      <div className="page-head">
+        <div><div className="eyebrow">Wallet</div><h1>Payments</h1><p>Direct UPI between co-travellers — SplitFare never holds your money.</p></div>
+        {list.length > 0 && <button className="btn btn-outline" onClick={exportCsv}><Icon name="download" size={17} />Export CSV</button>}
+      </div>
 
-        <div className={`grid-3 ${styles.kpiRow}`}>
-          {[
-            { label: 'Total Paid', val: `₹${totalPaid}`, icon: '💸', color: 'var(--cyan)' },
-            { label: 'Total Received', val: `₹${totalReceived}`, icon: '💰', color: 'var(--green)' },
-            { label: 'Transactions', val: payments.length, icon: '📋', color: 'var(--amber)' },
-          ].map((k, i) => (
-            <div key={i} className={`card ${styles.kpi}`}>
-              <div className={styles.kpiIcon}>{k.icon}</div>
-              <div style={{ color: k.color, fontFamily: 'Syne, sans-serif', fontWeight: 800, fontSize: '1.8rem' }}>{k.val}</div>
-              <div style={{ color: 'var(--text2)', fontSize: '0.78rem', textTransform: 'uppercase', letterSpacing: '0.06em', marginTop: 4 }}>{k.label}</div>
+      <div className="grid g-4 mb-24">
+        <StatTile icon="send" label="Total paid" value={inr(paid)} tone="primary" />
+        <StatTile icon="wallet" label="Total received" value={inr(received)} tone="success" />
+        <StatTile icon="clock" label={`You owe · ${owe.length}`} value={inr(sum(owe))} tone="warning" />
+        <StatTile icon="rupee" label={`To collect · ${toCollect.length}`} value={inr(sum(toCollect))} tone="accent" />
+      </div>
+
+      {toConfirm.length > 0 && (
+        <div className="card mb-24" style={{ borderColor: 'var(--info)' }}>
+          <div className="card-head"><span className="row" style={{ gap: 8, color: 'var(--info)' }}><Icon name="alert" size={18} />Confirm incoming UPI payments</span><span className="pill pill-info">{toConfirm.length}</span></div>
+          {toConfirm.map(p => (
+            <div key={p._id} className="list-row" style={{ flexWrap: 'wrap' }}>
+              <Avatar user={p.payer} size={40} />
+              <div className="grow">
+                <div className="bold small">{p.payer?.name} sent {inr(p.amount)}</div>
+                <div className="tiny faint">UTR <span className="mono bold" style={{ color: 'var(--text)' }}>{p.upiTxnId}</span> · {p.ride?.origin?.city} → {p.ride?.destination?.city}</div>
+                <div className="tiny muted mt-8">Check your bank/UPI app for this UTR before confirming.</div>
+              </div>
+              <div className="row" style={{ gap: 6 }}>
+                <button className="btn btn-success btn-sm" disabled={busy === p._id} onClick={() => act(p._id, () => api.post(`/payments/confirm/${p._id}`), 'Payment confirmed ✅')}><Icon name="check" size={15} />Received</button>
+              </div>
             </div>
           ))}
         </div>
+      )}
 
-        {/* Pending Approvals Section for Drivers */}
-        {incomingClaims.length > 0 && (
-          <div style={{ marginTop: 40 }}>
-            <h2 style={{ fontFamily: 'Syne, sans-serif', fontWeight: 700, fontSize: '1.1rem', marginBottom: 16, color: 'var(--amber)' }}>
-              ⚠️ Incoming UPI Confirmations ({incomingClaims.length})
-            </h2>
-            <div className="grid-2">
-              {incomingClaims.map(p => (
-                <div key={p._id} className="card" style={{ padding: 20, border: '1px solid rgba(255,179,0,0.2)', background: 'rgba(255,179,0,0.02)' }}>
-                  <div className="flex-between">
-                    <span style={{ fontSize: '0.78rem', color: 'var(--text2)' }}>
-                      Ride: {p.ride?.origin?.city} → {p.ride?.destination?.city}
-                    </span>
-                    <span className="pill pill-amber" style={{ fontSize: '0.68rem' }}>Needs Action</span>
+      <div className="chip-scroll mb-16">
+        {[['all', 'All'], ['pay', `To pay${owe.length ? ` (${owe.length})` : ''}`], ['collect', `To collect${toCollect.length ? ` (${toCollect.length})` : ''}`], ['done', 'Completed']].map(([k, l]) => (
+          <span key={k} className={`chip ${filter === k ? 'on' : ''}`} onClick={() => setFilter(k)}>{l}</span>
+        ))}
+      </div>
+
+      {payments === null ? <Skeletons n={4} h={72} />
+        : filtered.length === 0 ? <div className="card"><Empty icon="wallet" title="Nothing here" text="Payments appear once a co-traveller is accepted on a ride." action={<Link to="/find" className="btn btn-primary">Find a ride</Link>} /></div>
+        : (
+          <div className="card">
+            {filtered.map(p => {
+              const out = mine(p)
+              const other = out ? p.receiver : p.payer
+              return (
+                <div key={p._id} className="list-row" style={{ flexWrap: 'wrap' }}>
+                  <div className={`list-icon ${out ? 'tone-primary' : 'tone-success'}`}><Icon name={out ? 'send' : 'download'} size={19} /></div>
+                  <div className="grow" style={{ minWidth: 160 }}>
+                    <div className="bold small">{out ? `To ${other?.name}` : `From ${other?.name}`}</div>
+                    <Link to={`/rides/${p.ride?._id}`} className="tiny faint">{p.ride?.origin?.city || '—'} → {p.ride?.destination?.city || '—'} · {fmtDate(p.createdAt)}{p.method === 'cash' ? ' · cash' : ''}</Link>
                   </div>
-                  <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <div className="avatar" style={{ width: 36, height: 36, background: 'var(--cyan)' }}>{p.payer?.name?.[0]}</div>
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{p.payer?.name}</div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text2)' }}>UTR Ref: <span style={{ fontFamily: 'monospace', color: 'var(--cyan)', fontWeight: 600 }}>{p.upiTxnId}</span></div>
+                  <div style={{ textAlign: 'right' }}>
+                    <div className="bold" style={{ color: out ? 'var(--text)' : 'var(--success)' }}>{out ? '−' : '+'}{inr(p.amount)}</div>
+                    <StatusPill status={p.status} kind="pay" />
+                  </div>
+                  {out && ['created', 'pending_confirmation'].includes(p.status) && (
+                    <button className="btn btn-primary btn-sm" onClick={() => setPayId(p._id)}>{p.status === 'created' ? 'Pay now' : 'View'}</button>
+                  )}
+                  {!out && ['created', 'pending_confirmation'].includes(p.status) && (
+                    <div className="row" style={{ gap: 6 }}>
+                      <button className="btn btn-outline btn-sm" disabled={busy === p._id} onClick={() => act(p._id, () => api.post(`/payments/cash/${p._id}`), 'Marked as cash received')}>Got cash</button>
+                      {p.status === 'created' && <button className="btn btn-ghost btn-sm" title="Remind" disabled={busy === 'r' + p._id} onClick={() => act('r' + p._id, () => api.post(`/payments/remind/${p._id}`), 'Reminder sent')}><Icon name="bell" size={15} /></button>}
                     </div>
-                  </div>
-                  <div className="flex-between" style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--card-border)' }}>
-                    <span style={{ fontFamily: 'Syne, sans-serif', fontWeight: 800, fontSize: '1.2rem', color: 'var(--green)' }}>
-                      ₹{p.amount}
-                    </span>
-                    <button 
-                      className="btn btn-primary btn-sm" 
-                      onClick={() => confirmReceipt(p._id)} 
-                      disabled={confirmingId === p._id}
-                      style={{ background: 'var(--green)', color: '#000' }}
-                    >
-                      {confirmingId === p._id ? 'Verifying...' : '✓ Confirm Receipt'}
-                    </button>
-                  </div>
+                  )}
                 </div>
-              ))}
-            </div>
+              )
+            })}
           </div>
         )}
 
-        {loading
-          ? <div className="flex-center" style={{ height: 200 }}><div className="spinner spinner-lg" /></div>
-          : payments.length === 0
-          ? <div className="empty-state" style={{ marginTop: 60 }}><div className="empty-state-icon">💳</div><h3>No transactions yet</h3><p>Complete a ride to see your payment history here</p></div>
-          : <div style={{ marginTop: 32 }}>
-              <h2 style={{ fontFamily: 'Syne, sans-serif', fontWeight: 700, fontSize: '1.1rem', marginBottom: 16 }}>All Statements</h2>
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Date</th>
-                      <th>Route</th>
-                      <th>Payer</th>
-                      <th>Receiver</th>
-                      <th>Amount</th>
-                      <th>Method</th>
-                      <th>Status</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {payments.map(p => (
-                      <tr key={p._id}>
-                        <td style={{ color: 'var(--text2)', fontSize: '0.8rem' }}>{new Date(p.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</td>
-                        <td style={{ fontSize: '0.82rem' }}>{p.ride?.origin?.city || '—'} → {p.ride?.destination?.city || '—'}</td>
-                        <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <div className="avatar" style={{ width: 28, height: 28, background: 'linear-gradient(135deg,#00e5ff44,#7c4dff22)', fontSize: '0.75rem' }}>{p.payer?.name?.[0]}</div>
-                            <span style={{ fontSize: '0.85rem' }}>{p.payer?.name} {p.payer?._id === user?._id && '(You)'}</span>
-                          </div>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <div className="avatar" style={{ width: 28, height: 28, background: 'linear-gradient(135deg,#7c4dff44,#00e5ff22)', fontSize: '0.75rem' }}>{p.receiver?.name?.[0]}</div>
-                            <span style={{ fontSize: '0.85rem' }}>{p.receiver?.name} {p.receiver?._id === user?._id && '(You)'}</span>
-                          </div>
-                        </td>
-                        <td style={{ fontFamily: 'Syne, sans-serif', fontWeight: 700, color: 'var(--cyan)' }}>₹{p.amount}</td>
-                        <td><span className="pill pill-purple" style={{ fontSize: '0.72rem', textTransform: 'capitalize' }}>{p.method}</span></td>
-                        <td>
-                          <span className={`pill pill-${statusColor[p.status]}`} style={{ fontSize: '0.72rem', textTransform: 'capitalize' }}>
-                            {p.status.replace('_', ' ')}
-                          </span>
-                          {p.status === 'pending_confirmation' && (
-                            <div style={{ fontSize: '0.65rem', color: 'var(--text2)', marginTop: 2, fontFamily: 'monospace' }}>UTR: {p.upiTxnId}</div>
-                          )}
-                        </td>
-                        <td>
-                          {p.status === 'created' && p.payer?._id === user?._id && (
-                            <button className="btn btn-primary btn-sm" onClick={() => initiatePayment(p.ride?._id)}>Pay Now</button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-        }
-      </div>
-
-      {/* Direct UPI Payment Modal */}
-      {modalOpen && activePayment && (
-        <div className="modal-backdrop" onClick={() => setModalOpen(false)}>
-          <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 440, padding: 30 }}>
-            <button className="modal-close" onClick={() => setModalOpen(false)}>×</button>
-            <div style={{ textAlign: 'center', marginBottom: 20 }}>
-              <div className="section-tag">Direct UPI Payment</div>
-              <h2 style={{ fontFamily: 'Syne, sans-serif', fontSize: '1.4rem' }}>Pay ₹{activePayment.amount}</h2>
-              <p style={{ color: 'var(--text2)', fontSize: '0.82rem', marginTop: 4 }}>To Driver: {activePayment.receiverName}</p>
-            </div>
-
-            {activePayment.receiverUpiId ? (
-              <div className="flex-col flex-center" style={{ gap: 16 }}>
-                {/* QR Code Container */}
-                <div style={{ background: '#fff', padding: 12, borderRadius: 16, display: 'inline-block', boxShadow: '0 4px 20px rgba(0,0,0,0.15)' }}>
-                  <img 
-                    src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&margin=4&data=${encodeURIComponent(activePayment.upiLink)}`} 
-                    alt="Scan to Pay via UPI" 
-                    style={{ display: 'block', width: 180, height: 180 }}
-                  />
-                </div>
-                <span style={{ fontSize: '0.75rem', color: 'var(--text2)' }}>Scan QR with GPay, PhonePe, or Paytm</span>
-
-                {/* Mobile Tap-to-Pay deep link */}
-                <a 
-                  href={activePayment.upiLink} 
-                  className="btn btn-primary" 
-                  style={{ width: '100%', borderRadius: 10, padding: 12, textDecoration: 'none', color: '#000' }}
-                >
-                  ⚡ Open UPI App to Pay
-                </a>
-
-                {/* Plain-text Copyable UPI ID (Fail-proof fallback) */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', background: 'rgba(255,255,255,0.04)', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--card-border)', marginTop: 4 }}>
-                  <span style={{ fontFamily: 'monospace', fontSize: '0.88rem', color: 'var(--cyan)', fontWeight: 600 }}>{activePayment.receiverUpiId}</span>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => copyToClipboard(activePayment.receiverUpiId)} style={{ padding: '6px 12px', fontSize: '0.75rem', borderRadius: 6 }}>📋 Copy ID</button>
-                </div>
-                
-                <div className="divider" style={{ width: '100%', margin: '10px 0' }} />
-
-                {/* Submission Form */}
-                <form onSubmit={submitUpiReference} style={{ width: '100%' }}>
-                  <div className="form-group" style={{ marginBottom: 12 }}>
-                    <label className="form-label" style={{ fontSize: '0.7rem' }}>Paste 12-Digit UPI Transaction ID (UTR)</label>
-                    <input 
-                      className="form-input" 
-                      placeholder="e.g. 620894762109" 
-                      value={utrCode} 
-                      onChange={e => setUtrCode(e.target.value.replace(/\D/g, '').slice(0, 12))}
-                      required 
-                      style={{ textAlign: 'center', fontSize: '1.1rem', letterSpacing: '0.1em', fontFamily: 'monospace' }}
-                    />
-                  </div>
-                  <button 
-                    type="submit" 
-                    className="btn btn-secondary" 
-                    style={{ width: '100%', borderRadius: 10, padding: 12 }}
-                  >
-                    Submit Proof of Payment
-                  </button>
-                </form>
-              </div>
-            ) : (
-              <div style={{ textAlign: 'center', padding: '20px 0' }}>
-                <div style={{ fontSize: '2.5rem', marginBottom: 12 }}>⚠️</div>
-                <h4 style={{ color: 'var(--amber)', fontFamily: 'Syne, sans-serif' }}>Driver UPI Missing</h4>
-                <p style={{ color: 'var(--text2)', fontSize: '0.85rem', marginTop: 8, lineHeight: 1.5 }}>
-                  The driver has not added their UPI ID to their profile yet. Please ask the driver to update their profile or settle via Cash.
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
+      {!user.upiId && ['driver', 'both'].includes(user.role) && (
+        <div className="banner warning mt-24"><Icon name="wallet" />Add your UPI ID so riders can pay you by QR.<Link to="/profile">Add now</Link></div>
       )}
+
+      <UpiPayModal open={!!payId} paymentId={payId} onClose={() => setPayId(null)} onDone={load} />
     </div>
   )
 }

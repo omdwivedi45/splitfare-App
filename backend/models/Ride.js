@@ -42,6 +42,9 @@ const rideSchema = new mongoose.Schema({
     status: { type: String, enum: ['pending', 'accepted', 'rejected', 'completed'], default: 'pending' },
     paymentStatus: { type: String, enum: ['pending', 'paid', 'refunded'], default: 'pending' },
     paymentId: { type: String, default: '' },
+    otp: { type: String, default: '' },          // 4-digit boarding code shown to the rider
+    boarded: { type: Boolean, default: false },  // driver verified the OTP at pickup
+    boardedAt: Date,
     joinedAt: Date
   }],
 
@@ -64,6 +67,7 @@ const rideSchema = new mongoose.Schema({
 
   // Polyline / route data from Google Maps
   routePolyline: { type: String, default: '' },
+  notes: { type: String, default: '', maxlength: 300 },
 
   preferences: {
     acRequired: { type: Boolean, default: false },
@@ -78,5 +82,6 @@ const rideSchema = new mongoose.Schema({
 // Index for geo queries & matching
 rideSchema.index({ 'origin.lat': 1, 'origin.lng': 1, 'destination.lat': 1, 'destination.lng': 1 });
 rideSchema.index({ departureTime: 1, status: 1 });
+rideSchema.index({ 'matches.user': 1 });
 
 module.exports = mongoose.model('Ride', rideSchema);

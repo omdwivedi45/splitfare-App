@@ -8,13 +8,21 @@ router.post('/', auth, async (req, res) => {
   try {
     const { type, brand, model, year, color, plateNumber, capacity, fuelType, acAvailable,
             rcImage, insuranceImage, pollutionImage, vehicleImages } = req.body;
-    const exists = await Vehicle.findOne({ plateNumber: plateNumber.toUpperCase() });
+    if (!type || !brand || !model || !year || !color || !plateNumber || !capacity) {
+      return res.status(400).json({ message: 'Please fill all vehicle details' });
+    }
+    const plate = String(plateNumber).replace(/\s+/g, '').toUpperCase();
+    if (!/^[A-Z0-9]{6,11}$/.test(plate)) {
+      return res.status(400).json({ message: 'Invalid number plate (example: MP04AB1234)' });
+    }
+    const exists = await Vehicle.findOne({ plateNumber: plate });
     if (exists) return res.status(400).json({ message: 'Vehicle with this plate already registered' });
 
-    const availableSeats = type === 'bike' ? 1 : type === 'auto' ? 2 : capacity - 1;
+    const cap = Math.min(8, Math.max(2, +capacity));
+    const availableSeats = type === 'bike' ? 1 : type === 'auto' ? 2 : cap - 1;
     const vehicle = await Vehicle.create({
       owner: req.user._id, type, brand, model, year, color,
-      plateNumber: plateNumber.toUpperCase(), capacity, availableSeats,
+      plateNumber: plate, capacity: type === 'bike' ? 2 : cap, availableSeats,
       fuelType, acAvailable, rcImage, insuranceImage, pollutionImage,
       vehicleImages: vehicleImages || []
     });
@@ -51,7 +59,10 @@ router.put('/:id', auth, async (req, res) => {
     const vehicle = await Vehicle.findOne({ _id: req.params.id, owner: req.user._id });
     if (!vehicle) return res.status(404).json({ message: 'Vehicle not found' });
     const allowed = ['color', 'acAvailable', 'rcImage', 'insuranceImage', 'pollutionImage', 'vehicleImages'];
+    const docsChanged = ['rcImage', 'insuranceImage', 'pollutionImage'].some(k => req.body[k] !== undefined && req.body[k] !== vehicle[k]);
     allowed.forEach(k => { if (req.body[k] !== undefined) vehicle[k] = req.body[k]; });
+    // New documents need a fresh review
+    if (docsChanged && vehicle.verificationStatus === 'rejected') vehicle.verificationStatus = 'pending';
     await vehicle.save();
     res.json({ vehicle });
   } catch (err) {

@@ -13,15 +13,21 @@ const matchRoutes = require('./routes/matches');
 const paymentRoutes = require('./routes/payments');
 const adminRoutes = require('./routes/admin');
 const vehicleRoutes = require('./routes/vehicles');
+const notificationRoutes = require('./routes/notifications');
+const jwt = require('jsonwebtoken');
+const Ride = require('./models/Ride');
 
 const app = express();
 const httpServer = http.createServer(app);
+// FRONTEND_URL may be a comma-separated list (e.g. Vercel + localhost)
+const allowedOrigins = (process.env.FRONTEND_URL || '*').split(',').map(s => s.trim()).filter(Boolean);
+const corsOrigin = allowedOrigins.includes('*') ? '*' : allowedOrigins;
 const io = new Server(httpServer, {
-  cors: { origin: process.env.FRONTEND_URL || '*', methods: ['GET','POST'] }
+  cors: { origin: corsOrigin, methods: ['GET','POST'] }
 });
 
 // ── Middleware ──
-app.use(cors({ origin: process.env.FRONTEND_URL || '*', credentials: true }));
+app.use(cors({ origin: corsOrigin, credentials: true }));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
@@ -40,10 +46,25 @@ const connectMongo = async () => {
     primaryUri = primaryUri.replace(/\/splitfare/i, '/Splitfare');
   }
   const fallbackUri = process.env.MONGODB_FALLBACK_URI || 'mongodb://127.0.0.1:27017/Splitfare';
+  // MongoDB refuses two DB names that differ only in case ("splitfare" vs "Splitfare").
+  // After connecting, reuse whichever spelling already exists on that server.
+  const matchExistingDbCase = async (uri) => {
+    try {
+      const want = mongoose.connection.name
+      const { databases } = await mongoose.connection.db.admin().listDatabases({ nameOnly: true })
+      const existing = databases.map(d => d.name).find(n => n !== want && n.toLowerCase() === want.toLowerCase())
+      if (!existing) return
+      await mongoose.disconnect()
+      await mongoose.connect(uri, { ...mongoOptions, dbName: existing })
+      console.log(`ℹ️  Using existing database "${existing}"`)
+    } catch { /* listDatabases may be restricted (e.g. Atlas roles) — keep the current DB */ }
+  }
+
   const tryConnect = async (uri, label) => {
     try {
       await mongoose.connect(uri, mongoOptions);
-      console.log(`✅ MongoDB connected (${label})`);
+      await matchExistingDbCase(uri);
+      console.log(`✅ MongoDB connected (${label}: ${mongoose.connection.name})`);
       return true;
     } catch (err) {
       console.error(`❌ MongoDB ${label} connection error:`, err.message);
@@ -75,42 +96,66 @@ app.use((req, res, next) => {
   return res.status(503).json({ message: 'Database not connected. Please try again later.' });
 });
 
-// ── Socket.IO for live matching & tracking ──
+// ── Socket.IO for live matching, chat & tracking ──
+// Every socket is authenticated with the same JWT as the REST API, so a client
+// can only ever join its own user room and rides it is part of.
 const activeRiders = new Map(); // userId → { socketId, location, rideId }
 
+io.use((socket, next) => {
+  try {
+    const token = socket.handshake.auth?.token;
+    if (!token) return next(new Error('unauthorized'));
+    const { userId } = jwt.verify(token, process.env.JWT_SECRET);
+    socket.userId = String(userId);
+    next();
+  } catch {
+    next(new Error('unauthorized'));
+  }
+});
+
+const isRideMember = async (rideId, userId) => {
+  try {
+    const ride = await Ride.findById(rideId).select('postedBy matches');
+    if (!ride) return false;
+    if (String(ride.postedBy) === userId) return true;
+    return ride.matches.some(m => String(m.user) === userId && ['accepted', 'completed'].includes(m.status));
+  } catch { return false; }
+};
+
 io.on('connection', (socket) => {
-  console.log('🔌 Socket connected:', socket.id);
+  const userId = socket.userId;
+  socket.join(`user:${userId}`);
+  activeRiders.set(userId, { socketId: socket.id, connectedAt: new Date() });
 
-  socket.on('register', ({ userId, role }) => {
-    activeRiders.set(userId, { socketId: socket.id, role, connectedAt: new Date() });
-    socket.join(`user:${userId}`);
+  // Kept for backward compatibility with older clients — identity comes from the token.
+  socket.on('register', () => {});
+
+  socket.on('join_ride_room', async ({ rideId } = {}) => {
+    if (rideId && await isRideMember(rideId, userId)) socket.join(`ride:${rideId}`);
   });
 
-  socket.on('update_location', ({ userId, lat, lng, rideId }) => {
-    const user = activeRiders.get(userId);
-    if (user) {
-      user.location = { lat, lng };
-      user.rideId = rideId;
-      activeRiders.set(userId, user);
+  socket.on('leave_ride_room', ({ rideId } = {}) => {
+    if (rideId) socket.leave(`ride:${rideId}`);
+  });
+
+  socket.on('update_location', ({ lat, lng, rideId } = {}) => {
+    if (typeof lat !== 'number' || typeof lng !== 'number') return;
+    const entry = activeRiders.get(userId) || { socketId: socket.id };
+    entry.location = { lat, lng, at: Date.now() };
+    entry.rideId = rideId;
+    activeRiders.set(userId, entry);
+    if (rideId && socket.rooms.has(`ride:${rideId}`)) {
+      socket.to(`ride:${rideId}`).emit('location_update', { userId, lat, lng, at: Date.now() });
     }
-    if (rideId) {
-      socket.to(`ride:${rideId}`).emit('location_update', { userId, lat, lng });
-    }
   });
 
-  socket.on('join_ride_room', ({ rideId }) => {
-    socket.join(`ride:${rideId}`);
-  });
-
-  socket.on('ride_accepted', ({ rideId, driverId, riderId }) => {
-    io.to(`user:${riderId}`).emit('match_confirmed', { rideId, driverId });
-    io.to(`user:${driverId}`).emit('match_confirmed', { rideId, riderId });
+  socket.on('typing', ({ rideId } = {}) => {
+    if (rideId && socket.rooms.has(`ride:${rideId}`)) socket.to(`ride:${rideId}`).emit('typing', { rideId, userId });
   });
 
   socket.on('disconnect', () => {
-    for (const [userId, data] of activeRiders.entries()) {
-      if (data.socketId === socket.id) { activeRiders.delete(userId); break; }
-    }
+    const entry = activeRiders.get(userId);
+    if (entry?.socketId === socket.id) activeRiders.delete(userId);
   });
 });
 
@@ -126,8 +171,17 @@ app.use('/api/matches', matchRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/vehicles', vehicleRoutes);
+app.use('/api/notifications', notificationRoutes);
 
-app.get('/api/health', (_, res) => res.json({ status: 'ok', time: new Date() }));
+app.get('/api/health', (_, res) => res.json({
+  status: 'ok',
+  db: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+  online: activeRiders.size,
+  time: new Date(),
+}));
+
+// Unknown API routes → JSON 404 (instead of the SPA HTML)
+app.use('/api', (req, res) => res.status(404).json({ message: 'Not found' }));
 
 // ── Serve frontend in production ──
 if (process.env.NODE_ENV === 'production') {

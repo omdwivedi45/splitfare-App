@@ -1,241 +1,442 @@
-import { useState, useEffect, useRef } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
-import { useAuth } from '../utils/AuthContext'
-import { useSocket } from '../utils/SocketContext'
-import api from '../utils/api'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import styles from './RideDetail.module.css'
+import { useAuth } from '../utils/AuthContext'
+import { useSocket, useSocketEvent } from '../utils/SocketContext'
+import api from '../utils/api'
+import Icon from '../components/Icon'
+import MapView from '../components/MapView'
+import ChatPanel from '../components/ChatPanel'
+import UpiPayModal from '../components/UpiPayModal'
+import RateModal from '../components/RateModal'
+import RideCard from '../components/RideCard'
+import { Avatar, Loader, Modal, RouteLine, Stars, StatusPill } from '../components/ui'
+import { inr, fmtDay, fmtTime, countdown, errMsg, firstName, shareLink, getCurrentPosition, routeTitle, VEHICLE_ICON } from '../utils/helpers'
+
+const STEPS = [['posted', 'Posted'], ['matched', 'Matched'], ['in_progress', 'On trip'], ['completed', 'Done']]
+
+function Progress({ ride }) {
+  const hasRiders = ride.matches.some(m => ['accepted', 'completed'].includes(m.status))
+  const idx = ride.status === 'completed' ? 3 : ride.status === 'in_progress' ? 2 : hasRiders ? 1 : 0
+  return (
+    <div className="steps">
+      {STEPS.map(([k, l], i) => (
+        <div key={k} className={`step ${i < idx || ride.status === 'completed' ? 'done' : i === idx ? 'now' : ''}`}>
+          <div className="b">{i < idx || ride.status === 'completed' ? <Icon name="check" size={14} stroke={3} /> : i + 1}</div>{l}
+        </div>
+      ))}
+    </div>
+  )
+}
 
 export default function RideDetail() {
   const { id } = useParams()
   const { user } = useAuth()
-  const { emit } = useSocket()
+  const { emit, connected } = useSocket()
   const navigate = useNavigate()
   const [ride, setRide] = useState(null)
-  const [loading, setLoading] = useState(true)
-  const mapRef = useRef(null)
-  const mapInstanceRef = useRef(null)
-  const routeLayerRef = useRef(null)
+  const [payments, setPayments] = useState([])
+  const [busy, setBusy] = useState('')
+  const [payOpen, setPayOpen] = useState(false)
+  const [rateOpen, setRateOpen] = useState(false)
+  const [otpFor, setOtpFor] = useState(null)
+  const [otp, setOtp] = useState('')
+  const [cancelOpen, setCancelOpen] = useState(false)
+  const [cancelReason, setCancelReason] = useState('')
+  const [live, setLive] = useState({})
+  const [sharing, setSharing] = useState(false)
+  const [suggestions, setSuggestions] = useState(null)
+  const [tab, setTab] = useState('riders')
+  const watchId = useRef(null)
 
-  const fetchRide = () => api.get(`/rides/${id}`).then(r => setRide(r.data.ride)).catch(() => navigate('/rides'))
-  useEffect(() => { fetchRide().finally(() => setLoading(false)) }, [id])
+  const load = useCallback(() => api.get(`/rides/${id}`)
+    .then(r => setRide(r.data.ride))
+    .catch(err => { toast.error(errMsg(err, 'Ride not found')); navigate('/rides') }), [id])
+  const loadPayments = useCallback(() => api.get(`/payments/for-ride/${id}`).then(r => setPayments(r.data.payments)).catch(() => {}), [id])
 
-  // Join socket room for live tracking
-  useEffect(() => { if (ride) emit('join_ride_room', { rideId: id }) }, [ride])
+  useEffect(() => { load(); loadPayments() }, [load, loadPayments])
 
-  // Initialize Leaflet map when ride is loaded
+  const v = ride?.viewer || {}
+  const myMatch = v.myMatch
+  const accepted = ride?.matches.filter(m => ['accepted', 'completed'].includes(m.status)) || []
+  const pendingReqs = ride?.matches.filter(m => m.status === 'pending') || []
+  const driverSide = ride && (ride.role === 'driver' ? v.isOwner : myMatch?.status === 'accepted')
+
+  // Live room
   useEffect(() => {
-    if (!ride || !mapRef.current) return
-    if (mapInstanceRef.current) {
-      mapInstanceRef.current.remove()
-      mapInstanceRef.current = null
-    }
+    if (!ride || !v.isParticipant || !connected) return
+    emit('join_ride_room', { rideId: id })
+    return () => emit('leave_ride_room', { rideId: id })
+  }, [ride?._id, v.isParticipant, connected])
 
-    const L = window.L
-    if (!L) return
+  useSocketEvent('ride_updated', (d) => { if (String(d.rideId) === id) { load(); loadPayments() } })
+  useSocketEvent('notification', (n) => { if (n.link?.includes(id) || n.type?.startsWith('payment')) { load(); loadPayments() } })
+  useSocketEvent('location_update', (d) => {
+    const who = d.userId === String(ride?.postedBy?._id) ? ride?.postedBy : accepted.find(m => String(m.user?._id) === d.userId)?.user
+    setLive(l => ({ ...l, [d.userId]: { lat: d.lat, lng: d.lng, name: who ? firstName(who.name) : 'Co-traveller' } }))
+  })
 
-    const map = L.map(mapRef.current, { zoomControl: true }).setView(
-      [ride.origin.lat, ride.origin.lng], 13
+  // Suggestions for an open request/offer I posted
+  useEffect(() => {
+    if (!ride || !v.isOwner || ride.status !== 'posted') return
+    api.get('/rides/find', { params: { originLat: ride.origin.lat, originLng: ride.origin.lng, destLat: ride.destination.lat, destLng: ride.destination.lng, role: ride.role, departureTime: ride.departureTime, maxDistance: 5, windowHours: 3 } })
+      .then(r => setSuggestions(r.data.matches.slice(0, 4))).catch(() => {})
+  }, [ride?._id, ride?.status])
+
+  // Stop GPS when leaving the page
+  useEffect(() => () => { if (watchId.current != null) navigator.geolocation.clearWatch(watchId.current) }, [])
+  useEffect(() => { if (ride && ride.status !== 'in_progress' && sharing) stopSharing() }, [ride?.status])
+
+  const act = async (key, fn, success) => {
+    setBusy(key)
+    try { await fn(); if (success) toast.success(success); await load(); loadPayments() }
+    catch (err) { toast.error(errMsg(err)) }
+    finally { setBusy('') }
+  }
+
+  const startSharing = () => {
+    if (!navigator.geolocation) return toast.error('Location not supported on this device')
+    watchId.current = navigator.geolocation.watchPosition(
+      p => {
+        const pos = { lat: p.coords.latitude, lng: p.coords.longitude }
+        emit('update_location', { ...pos, rideId: id })
+        setLive(l => ({ ...l, [user._id]: { ...pos, name: 'You' } }))
+      },
+      () => { toast.error('Location permission denied'); stopSharing() },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
     )
-
-    // Dark CartoDB tile layer
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
-      subdomains: 'abcd',
-      maxZoom: 19
-    }).addTo(map)
-
-    // Custom marker factory
-    const makeIcon = (label, color) => L.divIcon({
-      className: '',
-      html: `<div style="
-        width:30px;height:30px;border-radius:50%;
-        background:${color};border:3px solid #fff;
-        display:flex;align-items:center;justify-content:center;
-        color:#fff;font-weight:700;font-size:12px;
-        box-shadow:0 2px 8px rgba(0,0,0,0.5);">${label}</div>`,
-      iconSize: [30, 30],
-      iconAnchor: [15, 15],
-    })
-
-    L.marker([ride.origin.lat, ride.origin.lng], { icon: makeIcon('A', '#00e5ff') }).addTo(map)
-    L.marker([ride.destination.lat, ride.destination.lng], { icon: makeIcon('B', '#7c4dff') }).addTo(map)
-
-    // Draw route via OSRM
-    const drawRoute = async () => {
-      try {
-        const { origin, destination } = ride
-        const url = `https://router.project-osrm.org/route/v1/driving/${origin.lng},${origin.lat};${destination.lng},${destination.lat}?overview=full&geometries=geojson`
-        const res = await fetch(url)
-        const data = await res.json()
-        if (data.code !== 'Ok') return
-
-        if (routeLayerRef.current) map.removeLayer(routeLayerRef.current)
-        routeLayerRef.current = L.geoJSON(data.routes[0].geometry, {
-          style: { color: '#00e5ff', weight: 4, opacity: 0.75, dashArray: '8 4' }
-        }).addTo(map)
-
-        map.fitBounds(routeLayerRef.current.getBounds(), { padding: [40, 40] })
-      } catch { /* silent fail */ }
-    }
-
-    drawRoute()
-    mapInstanceRef.current = map
-
-    return () => {
-      map.remove()
-      mapInstanceRef.current = null
-    }
-  }, [ride])
-
-  const isOwner = ride?.postedBy?._id === user?._id
-
-  const acceptMatch = async (userId) => {
-    await api.post(`/rides/${id}/accept/${userId}`)
-    toast.success('Rider accepted! 🤝')
-    fetchRide()
+    setSharing(true)
+    toast.success('Sharing live location with co-travellers')
   }
-  const startRide = async () => {
-    await api.post(`/rides/${id}/start`)
-    toast.success('Ride started! 🚗')
-    fetchRide()
-  }
-  const completeRide = async () => {
-    await api.post(`/rides/${id}/complete`)
-    toast.success('Ride completed! 🎉')
-    fetchRide()
-  }
-  const cancelRide = async () => {
-    if (!confirm('Cancel this ride?')) return
-    await api.post(`/rides/${id}/cancel`, { reason: 'Cancelled by user' })
-    toast.success('Ride cancelled')
-    navigate('/rides')
+  const stopSharing = () => {
+    if (watchId.current != null) navigator.geolocation.clearWatch(watchId.current)
+    watchId.current = null
+    setSharing(false)
   }
 
-  const statusColor = { posted: 'cyan', matched: 'amber', in_progress: 'green', completed: 'green', cancelled: 'red' }
+  const share = async () => {
+    const url = `${window.location.origin}/rides/${id}`
+    const text = `I'm travelling ${routeTitle(ride)} on ${fmtDay(ride.departureTime)} at ${fmtTime(ride.departureTime)} via SplitFare.`
+    const r = await shareLink({ title: 'My SplitFare trip', text, url })
+    if (r === 'copied') toast.success('Trip link copied')
+  }
 
-  if (loading) return <div className="flex-center" style={{ height: '100vh' }}><div className="spinner spinner-lg" /></div>
-  if (!ride) return null
+  const sos = async () => {
+    if (!confirm('Send an SOS alert to the SplitFare safety team and your co-travellers?')) return
+    let pos = {}
+    try { pos = await getCurrentPosition() } catch { /* send without location */ }
+    try {
+      const r = await api.post(`/rides/${id}/sos`, pos)
+      toast.success(r.data.message, { duration: 6000 })
+      const ec = r.data.emergencyContact
+      if (ec?.phone && confirm(`Call your emergency contact ${ec.name || ''} (${ec.phone}) now?`)) window.location.href = `tel:${ec.phone}`
+      else if (!ec?.phone && confirm('No emergency contact saved. Call 112 (national emergency) now?')) window.location.href = 'tel:112'
+    } catch (err) { toast.error(errMsg(err)) }
+  }
+
+  const verifyOtp = () => act('otp', async () => {
+    await api.post(`/rides/${id}/board/${otpFor}`, { otp })
+    setOtpFor(null); setOtp('')
+  }, 'Boarding verified ✅')
+
+  if (!ride) return <Loader />
+
+  const p = ride.postedBy
+  const seatsLeft = ride.seatsAvailable - ride.seatsBooked
+  const myPayment = payments.find(x => String(x.payer?._id) === String(user._id))
+  const incoming = payments.filter(x => String(x.receiver?._id) === String(user._id))
+  const toRate = ride.status === 'completed' && v.isParticipant
+    ? [p, ...accepted.map(m => m.user)].filter(u => u && String(u._id) !== String(user._id) && !v.hasRated.includes(String(u._id)))
+    : []
+  const canRequest = !v.isOwner && !myMatch && user.role !== 'admin' && ride.status === 'posted' && seatsLeft > 0
+    && (ride.role === 'driver' || ['driver', 'both'].includes(user.role))
+  const showChat = v.isParticipant && ride.status !== 'cancelled'
+  const holdsOtp = myMatch?.otp || (v.isOwner && ride.role === 'rider' && accepted[0]?.otp)
+  const otpValue = myMatch?.otp || accepted[0]?.otp
+  const boarded = ride.role === 'driver' ? myMatch?.boarded : accepted[0]?.boarded
+  const phoneOf = (u) => v.isParticipant && u?.phone
 
   return (
-    <div className="page">
-      <div className="container" style={{ paddingTop: 40, paddingBottom: 60 }}>
-        <div className="flex-between" style={{ marginBottom: 28 }}>
-          <div>
-            <div className="section-tag">Ride Details</div>
-            <h1 className="section-title" style={{ fontSize: '2rem' }}>
-              {ride.origin?.city} → {ride.destination?.city}
-            </h1>
+    <div>
+      {/* Header */}
+      <div className="page-head" style={{ alignItems: 'center' }}>
+        <div className="row" style={{ gap: 10, minWidth: 0 }}>
+          <button className="icon-btn bordered" onClick={() => navigate(-1)} aria-label="Back"><Icon name="arrowLeft" /></button>
+          <div style={{ minWidth: 0 }}>
+            <div className="row" style={{ gap: 8 }}><StatusPill status={ride.status} /><span className={`pill ${ride.role === 'driver' ? 'pill-primary' : 'pill-accent'}`}>{ride.role === 'driver' ? 'Seats offered' : 'Lift requested'}</span></div>
+            <h1 className="truncate" style={{ fontSize: 'clamp(1.3rem, 3vw, 1.8rem)', marginTop: 6 }}>{routeTitle(ride)}</h1>
           </div>
-          <span className={`pill pill-${statusColor[ride.status]}`} style={{ padding: '8px 18px', fontSize: '0.85rem', textTransform: 'capitalize' }}>{ride.status.replace('_', ' ')}</span>
         </div>
-
-        <div className={styles.layout}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-            {/* Route card */}
-            <div className="card" style={{ padding: 28, background: 'var(--bg2)' }}>
-              <div style={{ fontFamily: 'Syne, sans-serif', fontWeight: 700, marginBottom: 20 }}>Route Details</div>
-              <div className={styles.routeRow}>
-                <div className={styles.routeDot} style={{ background: 'var(--cyan)' }} />
-                <div><div style={{ fontSize: '0.72rem', color: 'var(--text2)', marginBottom: 2 }}>ORIGIN</div><div style={{ fontWeight: 500 }}>{ride.origin?.address}</div></div>
-              </div>
-              <div className={styles.routeLine} />
-              <div className={styles.routeRow}>
-                <div className={styles.routeDot} style={{ background: 'var(--purple)' }} />
-                <div><div style={{ fontSize: '0.72rem', color: 'var(--text2)', marginBottom: 2 }}>DESTINATION</div><div style={{ fontWeight: 500 }}>{ride.destination?.address}</div></div>
-              </div>
-              <div className={styles.metaGrid}>
-                <div className={styles.metaItem}><span>🕐 Departure</span><strong>{new Date(ride.departureTime).toLocaleString('en-IN', { day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit' })}</strong></div>
-                <div className={styles.metaItem}><span>📏 Distance</span><strong>{ride.estimatedDistance} km</strong></div>
-                <div className={styles.metaItem}><span>💺 Seats</span><strong>{ride.seatsAvailable - ride.seatsBooked} available</strong></div>
-                <div className={styles.metaItem}><span>💰 Fare/person</span><strong style={{ color: 'var(--cyan)' }}>₹{ride.farePerPerson}</strong></div>
-              </div>
-            </div>
-
-            {/* Poster card */}
-            <div className="card" style={{ padding: 24, background: 'var(--bg2)' }}>
-              <div style={{ fontFamily: 'Syne, sans-serif', fontWeight: 700, marginBottom: 16 }}>Posted By</div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                <div className="avatar" style={{ width: 52, height: 52, background: 'linear-gradient(135deg,#00e5ff44,#7c4dff22)', fontSize: '1.4rem' }}>
-                  {ride.postedBy?.avatar ? <img src={ride.postedBy.avatar} alt="" /> : ride.postedBy?.name?.[0]}
-                </div>
-                <div>
-                  <div style={{ fontWeight: 600 }}>{ride.postedBy?.name}</div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--text2)', marginTop: 2 }}>⭐ {ride.postedBy?.rating?.toFixed(1)} · {ride.postedBy?.city} · {ride.role}</div>
-                </div>
-                {ride.postedBy?.verificationStatus === 'approved' && <span className="pill pill-cyan" style={{ marginLeft: 'auto', fontSize: '0.72rem' }}>✓ Verified</span>}
-              </div>
-            </div>
-
-            {/* Vehicle card */}
-            {ride.vehicle && (
-              <div className="card" style={{ padding: 24, background: 'var(--bg2)' }}>
-                <div style={{ fontFamily: 'Syne, sans-serif', fontWeight: 700, marginBottom: 16 }}>Vehicle</div>
-                <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-                  {[
-                    { icon: '🚗', val: `${ride.vehicle.brand} ${ride.vehicle.model}` },
-                    { icon: '📋', val: ride.vehicle.plateNumber },
-                    { icon: '🎨', val: ride.vehicle.color },
-                    { icon: '⛽', val: ride.vehicle.fuelType },
-                    { icon: '💺', val: `${ride.vehicle.capacity} seats` },
-                    ...(ride.vehicle.acAvailable ? [{ icon: '❄️', val: 'AC Available' }] : []),
-                  ].map((item, i) => (
-                    <div key={i} style={{ background: 'rgba(255,255,255,0.03)', borderRadius: 8, padding: '6px 12px', fontSize: '0.82rem', color: 'var(--text2)', display: 'flex', gap: 6 }}>
-                      <span>{item.icon}</span>{item.val}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Actions */}
-            {isOwner && (
-              <div className="card" style={{ padding: 24, background: 'var(--bg2)' }}>
-                <div style={{ fontFamily: 'Syne, sans-serif', fontWeight: 700, marginBottom: 16 }}>Actions</div>
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                  {ride.status === 'matched' && <button className="btn btn-primary" onClick={startRide}>🚗 Start Ride</button>}
-                  {ride.status === 'in_progress' && <button className="btn btn-primary" style={{ background: 'var(--green)', color: '#000' }} onClick={completeRide}>✅ Complete Ride</button>}
-                  {['posted','matched'].includes(ride.status) && <button className="btn btn-danger" onClick={cancelRide}>❌ Cancel Ride</button>}
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-            {/* Map */}
-            <div className="card" style={{ overflow: 'hidden', padding: 0, background: 'var(--bg2)' }}>
-              <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--card-border)', fontSize: '0.84rem', fontWeight: 500, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span><span className="live-dot" />Live Map</span>
-                {ride.status === 'in_progress' && <span className="pill pill-green" style={{ fontSize: '0.72rem' }}>Ride in Progress</span>}
-              </div>
-              <div ref={mapRef} style={{ width: '100%', height: 320 }} />
-            </div>
-
-            {/* Matches/Riders */}
-            <div className="card" style={{ padding: 24, background: 'var(--bg2)' }}>
-              <div style={{ fontFamily: 'Syne, sans-serif', fontWeight: 700, marginBottom: 16 }}>
-                Riders ({ride.matches?.length || 0})
-              </div>
-              {ride.matches?.length === 0
-                ? <div style={{ color: 'var(--text2)', fontSize: '0.88rem', textAlign: 'center', padding: '20px 0' }}>No riders yet. Matches will appear here.</div>
-                : ride.matches?.map(m => (
-                  <div key={m._id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0', borderBottom: '1px solid var(--card-border)' }}>
-                    <div className="avatar" style={{ width: 40, height: 40, background: 'linear-gradient(135deg,#00e5ff33,#7c4dff22)', fontSize: '1rem' }}>{m.user?.name?.[0]}</div>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontWeight: 500, fontSize: '0.9rem' }}>{m.user?.name}</div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text2)' }}>⭐ {m.user?.rating?.toFixed(1)}</div>
-                    </div>
-                    <span className={`pill pill-${m.status === 'accepted' ? 'green' : m.status === 'rejected' ? 'red' : 'amber'}`} style={{ fontSize: '0.72rem', textTransform: 'capitalize' }}>{m.status}</span>
-                    {isOwner && m.status === 'pending' && (
-                      <button className="btn btn-primary btn-sm" onClick={() => acceptMatch(m.user?._id)}>Accept</button>
-                    )}
-                  </div>
-                ))
-              }
-            </div>
-          </div>
+        <div className="row" style={{ gap: 8 }}>
+          <button className="btn btn-outline btn-sm" onClick={share}><Icon name="share" size={16} />Share</button>
+          {v.isParticipant && ['matched', 'in_progress', 'posted'].includes(ride.status) && <button className="btn btn-danger btn-sm" onClick={sos}><Icon name="alert" size={16} />SOS</button>}
         </div>
       </div>
+
+      {ride.status !== 'cancelled' && <div className="card card-pad-sm mb-24"><Progress ride={ride} /></div>}
+      {ride.status === 'cancelled' && <div className="banner danger mb-24"><Icon name="x" />This ride was cancelled{ride.cancelReason ? `: ${ride.cancelReason}` : '.'}</div>}
+
+      <div className="split-r">
+        {/* ── Left ── */}
+        <div className="stack">
+          <div className="card map-card">
+            <div className="map-overlay">
+              <span className="glass">{ride.status === 'in_progress' ? <><span className="live-dot" />Live trip</> : <><Icon name="route" size={14} />{ride.estimatedDistance} km</>}</span>
+              {ride.status === 'in_progress' && v.isParticipant && (
+                <button className={`glass`} style={{ cursor: 'pointer', color: sharing ? 'var(--success)' : 'var(--primary)' }} onClick={sharing ? stopSharing : startSharing}>
+                  <Icon name="navigation" size={14} />{sharing ? 'Sharing location' : 'Share my location'}
+                </button>
+              )}
+            </div>
+            <MapView origin={ride.origin} destination={ride.destination} live={live} height="clamp(260px, 42vh, 420px)" />
+          </div>
+
+          <div className="card card-pad">
+            <div className="between mb-16">
+              <div className="row" style={{ gap: 8 }}>
+                <span className="pill pill-primary nocap"><Icon name="calendar" size={13} />{fmtDay(ride.departureTime)} · {fmtTime(ride.departureTime)}</span>
+                {['posted', 'matched'].includes(ride.status) && <span className="small muted">{countdown(ride.departureTime)}</span>}
+              </div>
+            </div>
+            <RouteLine origin={ride.origin} destination={ride.destination} />
+            <div className="grid g-4 mt-24" style={{ gap: 10 }}>
+              {[
+                ['Per person', inr(ride.farePerPerson), 'rupee'],
+                ['Distance', `${ride.estimatedDistance} km`, 'route'],
+                ['Arrive ~', ride.estimatedArrival ? fmtTime(ride.estimatedArrival) : '—', 'flag'],
+                [ride.role === 'driver' ? 'Seats left' : 'Seats', ride.role === 'driver' ? `${seatsLeft}/${ride.seatsAvailable}` : '1', 'users'],
+              ].map(([l, val, ic]) => (
+                <div key={l} className="soft-card card-pad-sm"><div className="tiny faint bold row" style={{ gap: 5 }}><Icon name={ic} size={13} />{l}</div><div className="bold" style={{ fontSize: '1.05rem', marginTop: 2 }}>{val}</div></div>
+              ))}
+            </div>
+            {(ride.notes || Object.values(ride.preferences || {}).some(Boolean)) && (
+              <div className="mt-16">
+                <div className="chips">
+                  {ride.preferences?.noSmoking && <span className="pill pill-neutral"><Icon name="cigOff" size={13} />No smoking</span>}
+                  {ride.preferences?.acRequired && <span className="pill pill-info"><Icon name="snow" size={13} />AC</span>}
+                  {ride.preferences?.femaleOnly && <span className="pill pill-accent"><Icon name="female" size={13} />Women only</span>}
+                  {ride.preferences?.petAllowed && <span className="pill pill-success"><Icon name="paw" size={13} />Pets OK</span>}
+                </div>
+                {ride.notes && <div className="soft-card card-pad-sm mt-16 small"><b>Note:</b> {ride.notes}</div>}
+              </div>
+            )}
+          </div>
+
+          {/* Poster + vehicle */}
+          <div className="card">
+            <div className="list-row">
+              <Link to={`/u/${p._id}`}><Avatar user={p} size={52} /></Link>
+              <div className="grow">
+                <div className="tiny faint bold">{ride.role === 'driver' ? 'DRIVER' : 'RIDER'}{v.isOwner ? ' · YOU' : ''}</div>
+                <Link to={`/u/${p._id}`} className="row" style={{ gap: 6 }}><span className="bold">{p.name}</span>{p.verificationStatus === 'approved' && <span className="verified"><Icon name="shield" size={14} />Verified</span>}</Link>
+                <div className="row small muted" style={{ gap: 8 }}><Stars value={p.rating} size={13} count={p.ratingCount} /><span>· {p.totalRides || 0} trips</span></div>
+              </div>
+              {!v.isOwner && phoneOf(p) && <a href={`tel:${p.phone}`} className="icon-btn bordered" aria-label="Call"><Icon name="phone" size={18} /></a>}
+            </div>
+            {ride.vehicle && (
+              <div className="list-row">
+                <div className="list-icon tone-primary" style={{ fontSize: '1.5rem' }}>{VEHICLE_ICON[ride.vehicle.type]}</div>
+                <div className="grow">
+                  <div className="bold">{ride.vehicle.brand} {ride.vehicle.model} <span className="faint small">· {ride.vehicle.color}</span></div>
+                  <div className="small muted row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                    <span className="mono bold" style={{ background: 'var(--surface-2)', padding: '1px 8px', borderRadius: 6 }}>{ride.vehicle.plateNumber}</span>
+                    <span style={{ textTransform: 'capitalize' }}>{ride.vehicle.fuelType}</span>{ride.vehicle.acAvailable && <span>· AC</span>}
+                  </div>
+                </div>
+                {ride.vehicle.verificationStatus === 'approved' && <span className="pill pill-success"><Icon name="check" size={12} />Docs verified</span>}
+              </div>
+            )}
+          </div>
+
+          {suggestions?.length > 0 && (
+            <div>
+              <div className="section-title"><span className="row" style={{ gap: 8 }}><Icon name="sparkles" size={18} style={{ color: 'var(--primary)' }} />{ride.role === 'rider' ? 'Drivers on your route' : 'Riders looking for this route'}</span></div>
+              <div className="grid g-2">{suggestions.map(m => <RideCard key={m.ride._id} ride={m.ride} match={m} to={`/rides/${m.ride._id}`} />)}</div>
+            </div>
+          )}
+        </div>
+
+        {/* ── Right: actions (shown first on mobile) ── */}
+        <div className="stack ride-actions">
+          {/* Viewer-specific primary action */}
+          {canRequest && (
+            <div className="card card-pad">
+              <div className="bold mb-8">{ride.role === 'driver' ? 'Want a seat on this ride?' : 'Can you give this rider a lift?'}</div>
+              <p className="small muted mb-16">{firstName(p.name)} will be notified and can accept your request.</p>
+              <button className="btn btn-grad btn-lg btn-block" disabled={busy === 'req'} onClick={() => act('req', () => api.post(`/rides/${id}/request`), 'Request sent!')}>
+                {busy === 'req' ? <span className="spinner" /> : <>{ride.role === 'driver' ? 'Request seat' : 'Offer a lift'} · {inr(ride.farePerPerson)}</>}
+              </button>
+            </div>
+          )}
+
+          {myMatch?.status === 'pending' && (
+            <div className="card card-pad">
+              <div className="banner warning mb-16"><Icon name="clock" />Waiting for {firstName(p.name)} to accept your request.</div>
+              <button className="btn btn-ghost btn-block" disabled={busy === 'leave'} onClick={() => act('leave', () => api.post(`/rides/${id}/leave`), 'Request withdrawn')}>Withdraw request</button>
+            </div>
+          )}
+          {myMatch?.status === 'rejected' && <div className="banner danger"><Icon name="x" />Your request wasn't accepted this time.<Link to="/find">Find another</Link></div>}
+
+          {/* Boarding OTP */}
+          {holdsOtp && ['posted', 'matched', 'in_progress'].includes(ride.status) && (
+            <div className="hero-card card-pad" style={{ textAlign: 'center' }}>
+              <div className="small bold" style={{ opacity: 0.9 }}>{boarded ? 'Boarding verified ✅' : 'Your boarding OTP'}</div>
+              {!boarded && <div className="otp mt-8" style={{ justifyContent: 'center' }}>{String(otpValue).split('').map((d, i) => <span key={i}>{d}</span>)}</div>}
+              <div className="tiny mt-8" style={{ opacity: 0.85 }}>{boarded ? 'Enjoy your ride!' : 'Share this code with the driver only at pickup.'}</div>
+            </div>
+          )}
+
+          {/* Owner / driver controls */}
+          {v.canManage && ['posted', 'matched', 'in_progress'].includes(ride.status) && (
+            <div className="card card-pad stack-sm">
+              <div className="bold">Trip controls</div>
+              {['posted', 'matched'].includes(ride.status) && (
+                <button className="btn btn-success btn-lg btn-block" disabled={!accepted.length || busy === 'start'} onClick={() => act('start', () => api.post(`/rides/${id}/start`), 'Ride started — drive safe! 🚗')}>
+                  {busy === 'start' ? <span className="spinner" /> : <><Icon name="play" size={17} />Start ride</>}
+                </button>
+              )}
+              {['posted', 'matched'].includes(ride.status) && !accepted.length && <div className="tiny faint">Accept at least one co-traveller to start.</div>}
+              {ride.status === 'in_progress' && (
+                <button className="btn btn-primary btn-lg btn-block" disabled={busy === 'done'} onClick={() => act('done', () => api.post(`/rides/${id}/complete`), 'Trip completed 🎉')}>
+                  {busy === 'done' ? <span className="spinner" /> : <><Icon name="flag" size={17} />Complete ride</>}
+                </button>
+              )}
+              {v.isOwner && ['posted', 'matched'].includes(ride.status) && <button className="btn btn-danger btn-block" onClick={() => setCancelOpen(true)}><Icon name="x" size={16} />Cancel ride</button>}
+            </div>
+          )}
+
+          {/* Leave (accepted, before start) */}
+          {myMatch?.status === 'accepted' && ['posted', 'matched'].includes(ride.status) && (
+            <button className="btn btn-ghost btn-block" disabled={busy === 'leave'} onClick={() => confirm('Leave this ride? Your seat will be released.') && act('leave', () => api.post(`/rides/${id}/leave`), 'You left the ride')}>
+              <Icon name="logout" size={16} />Leave this ride
+            </button>
+          )}
+
+          {/* My payment */}
+          {myPayment && myPayment.status !== 'failed' && (
+            <div className="card card-pad">
+              <div className="between">
+                <div><div className="tiny faint bold">YOUR SHARE</div><div className="bold" style={{ fontSize: '1.5rem' }}>{inr(myPayment.amount)}</div></div>
+                <StatusPill status={myPayment.status} kind="pay" />
+              </div>
+              {myPayment.status !== 'paid' && (
+                <button className="btn btn-primary btn-block mt-16" onClick={() => setPayOpen(true)}>
+                  <Icon name="zap" size={17} />{myPayment.status === 'pending_confirmation' ? 'View payment' : `Pay ${firstName(myPayment.receiver?.name)} via UPI`}
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Incoming payments (driver) */}
+          {incoming.length > 0 && (
+            <div className="card">
+              <div className="card-head"><span className="row" style={{ gap: 8 }}><Icon name="wallet" size={18} />Collections</span><span className="small muted">{inr(incoming.filter(x => x.status === 'paid').reduce((a, x) => a + x.amount, 0))} / {inr(incoming.filter(x => x.status !== 'failed').reduce((a, x) => a + x.amount, 0))}</span></div>
+              {incoming.filter(x => x.status !== 'failed').map(pm => (
+                <div key={pm._id} className="list-row" style={{ flexWrap: 'wrap' }}>
+                  <Avatar user={pm.payer} size={36} />
+                  <div className="grow"><div className="bold small">{pm.payer?.name}</div><div className="tiny faint">{inr(pm.amount)}{pm.upiTxnId ? ` · UTR ${pm.upiTxnId}` : ''}</div></div>
+                  {pm.status === 'paid' ? <StatusPill status="paid" kind="pay" /> : (
+                    <div className="row" style={{ gap: 6 }}>
+                      {pm.status === 'pending_confirmation' && <button className="btn btn-success btn-sm" disabled={busy === pm._id} onClick={() => act(pm._id, () => api.post(`/payments/confirm/${pm._id}`), 'Payment confirmed')}>Confirm</button>}
+                      <button className="btn btn-outline btn-sm" disabled={busy === pm._id} onClick={() => act(pm._id, () => api.post(`/payments/cash/${pm._id}`), 'Marked as cash received')}>Cash</button>
+                      {pm.status === 'created' && <button className="btn btn-ghost btn-sm" title="Send reminder" onClick={() => act('rem' + pm._id, () => api.post(`/payments/remind/${pm._id}`), 'Reminder sent')}><Icon name="bell" size={15} /></button>}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {toRate.length > 0 && (
+            <div className="card card-pad soft-card">
+              <div className="bold mb-8">How was the trip?</div>
+              <p className="small muted mb-16">Rate {toRate.map(u => firstName(u.name)).join(', ')} — it helps everyone ride safer.</p>
+              <button className="btn btn-primary btn-block" onClick={() => setRateOpen(true)}><Icon name="star" size={17} />Rate co-travellers</button>
+            </div>
+          )}
+
+          {/* People + chat */}
+          <div className="card" style={{ overflow: 'hidden' }}>
+            <div className="tabs" style={{ margin: 0, padding: '0 12px' }}>
+              <button className={`tab ${tab === 'riders' ? 'on' : ''}`} onClick={() => setTab('riders')}>
+                <Icon name="users" size={16} />{ride.role === 'driver' ? 'Co-riders' : 'Drivers'} <span className="n">{accepted.length}{pendingReqs.length && v.isOwner ? ` +${pendingReqs.length}` : ''}</span>
+              </button>
+              {showChat && <button className={`tab ${tab === 'chat' ? 'on' : ''}`} onClick={() => setTab('chat')}><Icon name="message" size={16} />Chat</button>}
+            </div>
+
+            {tab === 'chat' && showChat ? <ChatPanel rideId={id} me={user} /> : (
+              <div>
+                {v.isOwner && pendingReqs.map(m => (
+                  <div key={m._id} className="list-row" style={{ background: 'var(--warning-soft)' }}>
+                    <Link to={`/u/${m.user?._id}`}><Avatar user={m.user} size={40} /></Link>
+                    <div className="grow">
+                      <div className="bold small">{m.user?.name} {m.user?.verificationStatus === 'approved' && <Icon name="shield" size={13} style={{ color: 'var(--info)' }} />}</div>
+                      <div className="tiny faint row" style={{ gap: 6 }}><Stars value={m.user?.rating} size={11} />· {m.user?.totalRides || 0} trips · wants to join</div>
+                    </div>
+                    <button className="btn btn-success btn-sm" disabled={!!busy || seatsLeft <= 0} onClick={() => act('acc' + m._id, () => api.post(`/rides/${id}/accept/${m.user._id}`), 'Accepted 🤝')}><Icon name="check" size={15} /></button>
+                    <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => act('rej' + m._id, () => api.post(`/rides/${id}/reject/${m.user._id}`), 'Declined')}><Icon name="x" size={15} /></button>
+                  </div>
+                ))}
+                {accepted.length === 0 && !(v.isOwner && pendingReqs.length) && (
+                  <div className="empty" style={{ padding: 28 }}><p className="small">{v.isOwner ? 'No one has joined yet. We\'ll notify you the moment someone requests.' : 'No confirmed co-travellers yet.'}</p></div>
+                )}
+                {accepted.map(m => {
+                  const pay = payments.find(x => String(x.payer?._id) === String(m.user?._id))
+                  const canVerify = driverSide && !m.boarded && m.status === 'accepted' && ['posted', 'matched', 'in_progress'].includes(ride.status)
+                    && (ride.role === 'driver' || String(m.user?._id) === String(user._id))
+                  return (
+                    <div key={m._id} className="list-row">
+                      <Link to={`/u/${m.user?._id}`}><Avatar user={m.user} size={40} /></Link>
+                      <div className="grow">
+                        <div className="bold small">{m.user?.name}{String(m.user?._id) === String(user._id) && ' (you)'}</div>
+                        <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
+                          <Stars value={m.user?.rating} size={11} />
+                          {m.boarded && <span className="pill pill-success" style={{ height: 20 }}>Boarded</span>}
+                          {pay && <StatusPill status={pay.status} kind="pay" />}
+                        </div>
+                      </div>
+                      {canVerify && <button className="btn btn-soft btn-sm" onClick={() => { setOtpFor(m.user._id); setOtp('') }}><Icon name="key" size={15} />OTP</button>}
+                      {phoneOf(m.user) && String(m.user?._id) !== String(user._id) && <a href={`tel:${m.user.phone}`} className="icon-btn bordered" aria-label="Call"><Icon name="phone" size={17} /></a>}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          {v.isParticipant && (
+            <div className="card card-pad-sm row" style={{ gap: 12 }}>
+              <div className="list-icon tone-success"><Icon name="shield" /></div>
+              <div className="grow small"><div className="bold">Safety first</div><div className="muted tiny">Verify the plate number before boarding. Share your trip with family.</div></div>
+              <button className="btn btn-outline btn-sm" onClick={share}><Icon name="share" size={15} /></button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <UpiPayModal open={payOpen} onClose={() => setPayOpen(false)} paymentId={myPayment?._id} onDone={() => { loadPayments(); load() }} />
+      <RateModal open={rateOpen} onClose={() => setRateOpen(false)} rideId={id} people={toRate} onDone={load} />
+
+      <Modal open={!!otpFor} onClose={() => setOtpFor(null)} title="Verify boarding" subtitle="Ask the rider for their 4-digit OTP" width={380}>
+        <form onSubmit={e => { e.preventDefault(); verifyOtp() }}>
+          <input className="input otp-input mono" inputMode="numeric" autoFocus maxLength={4} placeholder="••••" value={otp} onChange={e => setOtp(e.target.value.replace(/\D/g, '').slice(0, 4))} style={{ height: 60 }} />
+          <button className="btn btn-primary btn-lg btn-block mt-16" disabled={otp.length !== 4 || busy === 'otp'}>{busy === 'otp' ? <span className="spinner" /> : 'Verify'}</button>
+        </form>
+      </Modal>
+
+      <Modal open={cancelOpen} onClose={() => setCancelOpen(false)} title="Cancel this ride?" subtitle={accepted.length ? `${accepted.length} confirmed co-traveller(s) will be notified.` : 'Anyone who requested will be notified.'} width={420}>
+        <div className="chips mb-16">
+          {['Change of plans', 'Vehicle issue', 'Running late', 'Emergency'].map(r => <span key={r} className={`chip ${cancelReason === r ? 'on' : ''}`} onClick={() => setCancelReason(r)}>{r}</span>)}
+        </div>
+        <input className="input mb-16" placeholder="Or type a reason (optional)" value={cancelReason} onChange={e => setCancelReason(e.target.value)} />
+        <div className="row">
+          <button className="btn btn-ghost grow" onClick={() => setCancelOpen(false)}>Keep ride</button>
+          <button className="btn btn-danger grow" style={{ background: 'var(--danger)', color: '#fff' }} disabled={busy === 'cancel'}
+            onClick={() => act('cancel', async () => { await api.post(`/rides/${id}/cancel`, { reason: cancelReason }); setCancelOpen(false) }, 'Ride cancelled')}>
+            Cancel ride
+          </button>
+        </div>
+      </Modal>
     </div>
   )
 }

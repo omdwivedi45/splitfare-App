@@ -35,6 +35,17 @@ const userSchema = new mongoose.Schema({
   walletBalance: { type: Number, default: 0 },
   upiId: { type: String, default: '' },
 
+  bio: { type: String, default: '', maxlength: 240 },
+
+  // Quick-fill places (Home, Work, ...)
+  savedPlaces: [{
+    label: { type: String, required: true },
+    address: String,
+    lat: Number,
+    lng: Number,
+    city: String,
+  }],
+
   // Emergency contact
   emergencyContact: {
     name: String,
@@ -61,6 +72,8 @@ userSchema.methods.toPublicJSON = function() {
   const obj = this.toObject();
   delete obj.password;
   delete obj.govIdNumber;
+  delete obj.govIdImage;
+  delete obj.selfieImage;
   return obj;
 };
 

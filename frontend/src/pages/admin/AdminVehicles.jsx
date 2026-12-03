@@ -1,224 +1,63 @@
-// AdminVehicles.jsx
-import { useState, useEffect } from 'react'
-import api from '../../utils/api'
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import styles from './Admin.module.css'
+import api from '../../utils/api'
+import Icon from '../../components/Icon'
+import { Avatar, Empty, Modal, Skeletons } from '../../components/ui'
+import { fmtDate, errMsg, VEHICLE_ICON } from '../../utils/helpers'
 
-export function AdminVehicles() {
-  const [vehicles, setVehicles] = useState([])
-  const [total, setTotal] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [verStatus, setVerStatus] = useState('')
-  const [page, setPage] = useState(1)
+export default function AdminVehicles() {
+  const [vehicles, setVehicles] = useState(null)
+  const [status, setStatus] = useState('pending')
+  const [img, setImg] = useState(null)
+  const [notes, setNotes] = useState({})
 
-  const fetch = () => {
-    setLoading(true)
-    api.get('/admin/vehicles', { params: { verificationStatus: verStatus, page, limit: 20 } })
-      .then(r => { setVehicles(r.data.vehicles); setTotal(r.data.total) })
-      .finally(() => setLoading(false))
+  const load = () => api.get('/admin/vehicles', { params: { verificationStatus: status, limit: 50 } }).then(r => setVehicles(r.data.vehicles)).catch(() => setVehicles([]))
+  useEffect(() => { setVehicles(null); load() }, [status])
+
+  const verify = async (v, verificationStatus) => {
+    try {
+      await api.put(`/admin/vehicles/${v._id}/verify`, { verificationStatus, verificationNote: notes[v._id] || '' })
+      toast.success(`${v.plateNumber} ${verificationStatus}`)
+      load()
+    } catch (err) { toast.error(errMsg(err)) }
   }
-  useEffect(() => { fetch() }, [verStatus, page])
-
-  const verify = async (id, status) => {
-    await api.put(`/admin/vehicles/${id}/verify`, { verificationStatus: status })
-    toast.success(`Vehicle ${status}`)
-    fetch()
-  }
 
   return (
-    <div className="page">
-      <div className="container" style={{ paddingTop: 40, paddingBottom: 60 }}>
-        <div style={{ marginBottom: 28 }}>
-          <div className="section-tag">Admin</div>
-          <h1 className="section-title">Vehicles <span style={{ color: 'var(--text2)', fontSize: '1.2rem' }}>({total})</span></h1>
-        </div>
-
-        <div className={styles.filterBar}>
-          <select value={verStatus} onChange={e => setVerStatus(e.target.value)}>
-            <option value="">All Status</option>
-            <option value="pending">Pending</option>
-            <option value="approved">Approved</option>
-            <option value="rejected">Rejected</option>
-          </select>
-        </div>
-
-        {loading ? <div className="flex-center" style={{ height: 200 }}><div className="spinner spinner-lg" /></div>
-        : <div className="table-wrap">
-            <table>
-              <thead>
-                <tr><th>Vehicle</th><th>Owner</th><th>Plate</th><th>Type</th><th>Capacity</th><th>Fuel</th><th>Registered</th><th>Status</th><th>Actions</th></tr>
-              </thead>
-              <tbody>
-                {vehicles.map(v => (
-                  <tr key={v._id}>
-                    <td>
-                      <div style={{ fontWeight: 500, fontSize: '0.88rem' }}>{v.brand} {v.model}</div>
-                      <div style={{ fontSize: '0.73rem', color: 'var(--text2)' }}>{v.year} · {v.color}</div>
-                    </td>
-                    <td>
-                      <div style={{ fontWeight: 500, fontSize: '0.85rem' }}>{v.owner?.name}</div>
-                      <div style={{ fontSize: '0.73rem', color: 'var(--text2)', fontFamily: 'monospace' }}>{v.owner?.phone}</div>
-                    </td>
-                    <td style={{ fontFamily: 'monospace', fontWeight: 600, fontSize: '0.82rem', color: 'var(--cyan)' }}>{v.plateNumber}</td>
-                    <td><span className="pill pill-purple" style={{ fontSize: '0.7rem', textTransform: 'capitalize' }}>{v.type}</span></td>
-                    <td style={{ fontSize: '0.85rem' }}>{v.capacity} seats</td>
-                    <td style={{ fontSize: '0.82rem', textTransform: 'capitalize', color: 'var(--text2)' }}>{v.fuelType}</td>
-                    <td style={{ fontSize: '0.78rem', color: 'var(--text2)' }}>{new Date(v.createdAt).toLocaleDateString('en-IN')}</td>
-                    <td><span className={`pill pill-${v.verificationStatus === 'approved' ? 'green' : v.verificationStatus === 'rejected' ? 'red' : 'amber'}`} style={{ fontSize: '0.7rem', textTransform: 'capitalize' }}>{v.verificationStatus}</span></td>
-                    <td>
-                      {v.verificationStatus === 'pending' && (
-                        <div style={{ display: 'flex', gap: 6 }}>
-                          <button className="btn btn-sm" style={{ background: 'rgba(0,230,118,0.1)', color: 'var(--green)', border: '1px solid rgba(0,230,118,0.2)' }} onClick={() => verify(v._id, 'approved')}>✓ Approve</button>
-                          <button className="btn btn-sm btn-danger" onClick={() => verify(v._id, 'rejected')}>✗ Reject</button>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
+    <div>
+      <div className="page-head"><div><div className="eyebrow">Admin</div><h1>Vehicle verification</h1><p>Check documents and approve vehicles riders can trust.</p></div></div>
+      <div className="chip-scroll mb-24">
+        {[['pending', 'Pending'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['', 'All']].map(([k, l]) => <span key={k} className={`chip ${status === k ? 'on' : ''}`} onClick={() => setStatus(k)}>{l}</span>)}
+      </div>
+      {vehicles === null ? <Skeletons n={3} h={200} /> : vehicles.length === 0 ? <div className="card"><Empty icon="car" title="Nothing here" text={status === 'pending' ? 'The review queue is empty. 🎉' : 'No vehicles in this state.'} /></div> : (
+        <div className="grid g-auto">
+          {vehicles.map(v => (
+            <div key={v._id} className="card card-pad stack-sm">
+              <div className="row">
+                <div className="list-icon tone-primary" style={{ fontSize: '1.6rem', width: 52, height: 52 }}>{VEHICLE_ICON[v.type]}</div>
+                <div className="grow"><div className="bold">{v.brand} {v.model}</div><div className="small muted">{v.year} · {v.color} · {v.fuelType}</div></div>
+                <span className={`pill pill-${v.verificationStatus === 'approved' ? 'success' : v.verificationStatus === 'rejected' ? 'danger' : 'warning'}`}>{v.verificationStatus}</span>
+              </div>
+              <div className="mono bold center" style={{ background: 'var(--surface-2)', border: '1.5px solid var(--border-strong)', borderRadius: 8, padding: 6, letterSpacing: '0.12em' }}>{v.plateNumber}</div>
+              <Link to={`/admin/users/${v.owner?._id}`} className="row small"><Avatar user={v.owner} size={28} /><span className="grow"><b>{v.owner?.name}</b> <span className="faint">· {v.owner?.phone}</span></span><Icon name="chevronRight" size={15} /></Link>
+              <div className="grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+                {[['RC', v.rcImage], ['Insurance', v.insuranceImage], ['PUC', v.pollutionImage]].map(([l, src]) => (
+                  <button key={l} className="upload" style={{ padding: 6, gap: 2 }} disabled={!src} onClick={() => setImg(src)}>
+                    {src ? <img src={src} alt={l} style={{ maxHeight: 60 }} /> : <Icon name="x" size={16} />}<span className="tiny">{l}</span>
+                  </button>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        }
-        <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 24 }}>
-          {Array.from({ length: Math.ceil(total / 20) }, (_, i) => i+1).slice(0,10).map(p => (
-            <button key={p} className={`btn btn-sm ${page===p?'btn-primary':'btn-secondary'}`} onClick={() => setPage(p)}>{p}</button>
+              </div>
+              <div className="tiny faint">Added {fmtDate(v.createdAt)} · {v.capacity} seats total</div>
+              {v.verificationStatus !== 'approved' && <input className="input" style={{ height: 38 }} placeholder="Note (e.g. RC photo blurry)" value={notes[v._id] || ''} onChange={e => setNotes({ ...notes, [v._id]: e.target.value })} />}
+              <div className="row">
+                {v.verificationStatus !== 'approved' && <button className="btn btn-success btn-sm grow" onClick={() => verify(v, 'approved')}><Icon name="check" size={15} />Approve</button>}
+                {v.verificationStatus !== 'rejected' && <button className="btn btn-danger btn-sm grow" onClick={() => verify(v, 'rejected')}>Reject</button>}
+              </div>
+            </div>
           ))}
         </div>
-      </div>
+      )}
+      <Modal open={!!img} onClose={() => setImg(null)} width={720}><img src={img} alt="Document" style={{ width: '100%', borderRadius: 12 }} /></Modal>
     </div>
   )
 }
-
-// AdminRides.jsx
-export function AdminRides() {
-  const [rides, setRides] = useState([])
-  const [total, setTotal] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [status, setStatus] = useState('')
-  const [page, setPage] = useState(1)
-
-  useEffect(() => {
-    setLoading(true)
-    api.get('/admin/rides', { params: { status, page, limit: 20 } })
-      .then(r => { setRides(r.data.rides); setTotal(r.data.total) })
-      .finally(() => setLoading(false))
-  }, [status, page])
-
-  const statusPill = { posted: 'cyan', matched: 'amber', in_progress: 'green', completed: 'green', cancelled: 'red' }
-
-  return (
-    <div className="page">
-      <div className="container" style={{ paddingTop: 40, paddingBottom: 60 }}>
-        <div style={{ marginBottom: 28 }}><div className="section-tag">Admin</div><h1 className="section-title">All Rides <span style={{ color: 'var(--text2)', fontSize: '1.2rem' }}>({total})</span></h1></div>
-        <div className={styles.filterBar}>
-          <select value={status} onChange={e => setStatus(e.target.value)}>
-            <option value="">All Status</option>
-            {['posted','matched','in_progress','completed','cancelled'].map(s => <option key={s} value={s} style={{ textTransform: 'capitalize' }}>{s.replace('_',' ')}</option>)}
-          </select>
-        </div>
-        {loading ? <div className="flex-center" style={{ height: 200 }}><div className="spinner spinner-lg" /></div>
-        : <div className="table-wrap">
-            <table>
-              <thead><tr><th>Posted By</th><th>From</th><th>To</th><th>Role</th><th>Departure</th><th>Distance</th><th>Fare/person</th><th>Riders</th><th>Status</th></tr></thead>
-              <tbody>
-                {rides.map(r => (
-                  <tr key={r._id}>
-                    <td>
-                      <div style={{ fontWeight: 500, fontSize: '0.85rem' }}>{r.postedBy?.name}</div>
-                      <div style={{ fontSize: '0.72rem', color: 'var(--text2)', fontFamily: 'monospace' }}>{r.postedBy?.phone}</div>
-                    </td>
-                    <td style={{ fontSize: '0.82rem' }}>{r.origin?.city}<div style={{ fontSize: '0.7rem', color: 'var(--text2)' }}>{r.origin?.address?.slice(0,25)}...</div></td>
-                    <td style={{ fontSize: '0.82rem' }}>{r.destination?.city}<div style={{ fontSize: '0.7rem', color: 'var(--text2)' }}>{r.destination?.address?.slice(0,25)}...</div></td>
-                    <td><span className="pill pill-purple" style={{ fontSize: '0.7rem', textTransform: 'capitalize' }}>{r.role}</span></td>
-                    <td style={{ fontSize: '0.78rem', color: 'var(--text2)' }}>{new Date(r.departureTime).toLocaleString('en-IN', { day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit' })}</td>
-                    <td style={{ fontSize: '0.85rem' }}>{r.estimatedDistance} km</td>
-                    <td style={{ fontFamily: 'Syne, sans-serif', fontWeight: 700, color: 'var(--cyan)' }}>₹{r.farePerPerson}</td>
-                    <td style={{ fontSize: '0.85rem' }}>{r.seatsBooked}/{r.seatsAvailable}</td>
-                    <td><span className={`pill pill-${statusPill[r.status]}`} style={{ fontSize: '0.7rem', textTransform: 'capitalize' }}>{r.status.replace('_',' ')}</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        }
-        <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 24 }}>
-          {Array.from({ length: Math.ceil(total / 20) }, (_, i) => i+1).slice(0,10).map(p => (
-            <button key={p} className={`btn btn-sm ${page===p?'btn-primary':'btn-secondary'}`} onClick={() => setPage(p)}>{p}</button>
-          ))}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// AdminPayments.jsx
-export function AdminPayments() {
-  const [payments, setPayments] = useState([])
-  const [total, setTotal] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [status, setStatus] = useState('')
-  const [page, setPage] = useState(1)
-
-  useEffect(() => {
-    setLoading(true)
-    api.get('/admin/payments', { params: { status, page, limit: 20 } })
-      .then(r => { setPayments(r.data.payments); setTotal(r.data.total) })
-      .finally(() => setLoading(false))
-  }, [status, page])
-
-  const totalRevenue = payments.filter(p => p.status === 'paid').reduce((s,p) => s + p.amount, 0)
-
-  return (
-    <div className="page">
-      <div className="container" style={{ paddingTop: 40, paddingBottom: 60 }}>
-        <div className="flex-between" style={{ marginBottom: 28 }}>
-          <div><div className="section-tag">Admin</div><h1 className="section-title">All Payments</h1></div>
-          <div style={{ textAlign: 'right' }}>
-            <div style={{ fontFamily: 'Syne, sans-serif', fontWeight: 800, fontSize: '1.8rem', color: 'var(--green)' }}>₹{totalRevenue.toLocaleString('en-IN')}</div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text2)' }}>Total Collected (this page)</div>
-          </div>
-        </div>
-        <div className={styles.filterBar}>
-          <select value={status} onChange={e => setStatus(e.target.value)}>
-            <option value="">All Status</option>
-            {['created','paid','failed','refunded'].map(s => <option key={s} value={s} style={{ textTransform: 'capitalize' }}>{s}</option>)}
-          </select>
-        </div>
-        {loading ? <div className="flex-center" style={{ height: 200 }}><div className="spinner spinner-lg" /></div>
-        : <div className="table-wrap">
-            <table>
-              <thead><tr><th>Date</th><th>Payer</th><th>Receiver</th><th>Route</th><th>Amount</th><th>Method</th><th>Status</th><th>UPI Ref / UTR</th></tr></thead>
-              <tbody>
-                {payments.map(p => (
-                  <tr key={p._id}>
-                    <td style={{ fontSize: '0.78rem', color: 'var(--text2)' }}>{new Date(p.createdAt).toLocaleDateString('en-IN', { day:'2-digit', month:'short', year:'numeric' })}</td>
-                    <td>
-                      <div style={{ fontWeight: 500, fontSize: '0.85rem' }}>{p.payer?.name}</div>
-                      <div style={{ fontSize: '0.72rem', color: 'var(--text2)', fontFamily: 'monospace' }}>{p.payer?.phone}</div>
-                    </td>
-                    <td>
-                      <div style={{ fontWeight: 500, fontSize: '0.85rem' }}>{p.receiver?.name}</div>
-                      <div style={{ fontSize: '0.72rem', color: 'var(--text2)', fontFamily: 'monospace' }}>{p.receiver?.phone}</div>
-                    </td>
-                    <td style={{ fontSize: '0.8rem' }}>{p.ride?.origin?.city} → {p.ride?.destination?.city}</td>
-                    <td style={{ fontFamily: 'Syne, sans-serif', fontWeight: 700, color: 'var(--cyan)', fontSize: '1rem' }}>₹{p.amount}</td>
-                    <td><span className="pill pill-purple" style={{ fontSize: '0.7rem', textTransform: 'capitalize' }}>{p.method}</span></td>
-                    <td><span className={`pill pill-${p.status==='paid'?'green':p.status==='failed'?'red':'amber'}`} style={{ fontSize: '0.7rem', textTransform: 'capitalize' }}>{p.status}</span></td>
-                    <td style={{ fontFamily: 'monospace', fontSize: '0.72rem', color: 'var(--text2)' }}>{p.upiTxnId || '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        }
-        <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 24 }}>
-          {Array.from({ length: Math.ceil(total / 20) }, (_, i) => i+1).slice(0,10).map(p => (
-            <button key={p} className={`btn btn-sm ${page===p?'btn-primary':'btn-secondary'}`} onClick={() => setPage(p)}>{p}</button>
-          ))}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-export default AdminVehicles

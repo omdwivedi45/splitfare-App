@@ -4,7 +4,9 @@ const User = require('../models/User');
 const Ride = require('../models/Ride');
 const Vehicle = require('../models/Vehicle');
 const Payment = require('../models/Payment');
+const Notification = require('../models/Notification');
 const { auth, adminOnly } = require('../middleware/auth');
+const { notify } = require('../utils/notify');
 
 // All admin routes require auth + admin role
 router.use(auth, adminOnly);
@@ -22,7 +24,7 @@ router.get('/dashboard', async (req, res) => {
       Ride.countDocuments(),
       Vehicle.countDocuments(),
       Payment.aggregate([{ $match: { status: 'paid' } }, { $group: { _id: null, total: { $sum: '$amount' } } }]),
-      User.countDocuments({ verificationStatus: 'pending', role: { $ne: 'admin' } }),
+      User.countDocuments({ verificationStatus: 'pending', govIdType: { $nin: ['', null] }, role: { $ne: 'admin' } }),
       Vehicle.countDocuments({ verificationStatus: 'pending' }),
       Ride.countDocuments({ status: 'in_progress' }),
       Ride.countDocuments({ status: 'completed' }),
@@ -39,8 +41,21 @@ router.get('/dashboard', async (req, res) => {
       { $sort: { '_id.year': 1, '_id.month': 1 } }
     ]);
 
+    const revenueTrend = await Payment.aggregate([
+      { $match: { status: 'paid', createdAt: { $gte: sixMonthsAgo } } },
+      { $group: { _id: { year: { $year: '$createdAt' }, month: { $month: '$createdAt' } }, total: { $sum: '$amount' } } },
+      { $sort: { '_id.year': 1, '_id.month': 1 } }
+    ]);
+    const roleSplit = await User.aggregate([
+      { $match: { role: { $ne: 'admin' } } },
+      { $group: { _id: '$role', count: { $sum: 1 } } }
+    ]);
+    const postedRides = await Ride.countDocuments({ status: { $in: ['posted', 'matched'] } });
+
     res.json({
+      revenueTrend, roleSplit,
       stats: {
+        postedRides,
         totalUsers, totalRides, totalVehicles,
         totalRevenue: totalPayments[0]?.total || 0,
         pendingVerifications, pendingVehicles,
@@ -59,13 +74,13 @@ router.get('/users', async (req, res) => {
   try {
     const { search, role, verificationStatus, page = 1, limit = 20, sortBy = 'createdAt', order = 'desc' } = req.query;
     const filter = { role: { $ne: 'admin' } };
-    if (search) filter.$or = [
-      { name: { $regex: search, $options: 'i' } },
-      { email: { $regex: search, $options: 'i' } },
-      { phone: { $regex: search, $options: 'i' } }
-    ];
+    if (search) {
+      const rx = new RegExp(String(search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ name: rx }, { email: rx }, { phone: rx }, { city: rx }];
+    }
     if (role) filter.role = role;
     if (verificationStatus) filter.verificationStatus = verificationStatus;
+    if (verificationStatus === 'pending') filter.govIdType = { $nin: ['', null] };
 
     const sort = {}; sort[sortBy] = order === 'desc' ? -1 : 1;
     const users = await User.find(filter).select('-password')
@@ -96,10 +111,18 @@ router.get('/users/:id', async (req, res) => {
 router.put('/users/:id/verify', async (req, res) => {
   try {
     const { verificationStatus, note } = req.body;
+    if (!['approved', 'rejected', 'pending'].includes(verificationStatus)) return res.status(400).json({ message: 'Invalid status' });
     const user = await User.findByIdAndUpdate(req.params.id, {
       verificationStatus,
       isVerified: verificationStatus === 'approved'
     }, { new: true }).select('-password');
+    if (!user) return res.status(404).json({ message: 'User not found' });
+    await notify(req.app.get('io'), user._id, {
+      type: 'verification',
+      title: verificationStatus === 'approved' ? 'You are verified ✅' : verificationStatus === 'rejected' ? 'Verification rejected' : 'Verification under review',
+      body: verificationStatus === 'rejected' ? (note || 'Please re-submit clear documents.') : 'Your profile now shows a verified badge.',
+      link: '/profile',
+    });
     res.json({ user, message: `User ${verificationStatus}` });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -111,6 +134,7 @@ router.put('/users/:id/toggle', async (req, res) => {
   try {
     const user = await User.findById(req.params.id);
     if (!user) return res.status(404).json({ message: 'User not found' });
+    if (user.role === 'admin') return res.status(400).json({ message: 'Admins cannot be deactivated here' });
     user.isActive = !user.isActive;
     await user.save();
     res.json({ user, message: `User ${user.isActive ? 'activated' : 'deactivated'}` });
@@ -144,6 +168,13 @@ router.put('/vehicles/:id/verify', async (req, res) => {
       isVerified: verificationStatus === 'approved',
       verificationNote: verificationNote || ''
     }, { new: true });
+    if (!vehicle) return res.status(404).json({ message: 'Vehicle not found' });
+    await notify(req.app.get('io'), vehicle.owner, {
+      type: 'verification',
+      title: `${vehicle.brand} ${vehicle.model} ${verificationStatus === 'approved' ? 'approved ✅' : verificationStatus}`,
+      body: verificationNote || (verificationStatus === 'approved' ? 'You can now offer rides with this vehicle.' : ''),
+      link: '/vehicles',
+    });
     res.json({ vehicle });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -177,7 +208,45 @@ router.get('/payments', async (req, res) => {
       .populate('ride', 'origin destination farePerPerson')
       .sort({ createdAt: -1 }).skip((page-1)*limit).limit(+limit);
     const total = await Payment.countDocuments(filter);
-    res.json({ payments, total, page: +page, pages: Math.ceil(total/limit) });
+    const sums = await Payment.aggregate([{ $group: { _id: '$status', total: { $sum: '$amount' }, n: { $sum: 1 } } }]);
+    res.json({ payments, total, sums, page: +page, pages: Math.ceil(total/limit) });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// POST /api/admin/rides/:id/cancel - admin force-cancel
+router.post('/rides/:id/cancel', async (req, res) => {
+  try {
+    const ride = await Ride.findOneAndUpdate(
+      { _id: req.params.id, status: { $in: ['posted', 'matched', 'in_progress'] } },
+      { status: 'cancelled', cancelReason: req.body.reason || 'Cancelled by admin', cancelledBy: req.user._id },
+      { new: true }
+    );
+    if (!ride) return res.status(404).json({ message: 'Ride not found or already closed' });
+    await Payment.updateMany({ ride: ride._id, status: 'created' }, { status: 'failed', notes: 'Ride cancelled by admin' });
+    const io = req.app.get('io');
+    const people = [ride.postedBy, ...ride.matches.map(m => m.user)];
+    await Promise.all(people.map(u => notify(io, u, { type: 'ride_cancelled', title: 'Ride cancelled by SplitFare', body: ride.cancelReason, link: `/rides/${ride._id}` })));
+    res.json({ ride });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// POST /api/admin/broadcast - send an announcement to all (or a role of) users
+router.post('/broadcast', async (req, res) => {
+  try {
+    const { title, body, role } = req.body;
+    if (!title) return res.status(400).json({ message: 'Title required' });
+    const filter = { isActive: true, role: { $ne: 'admin' } };
+    if (['rider', 'driver', 'both'].includes(role)) filter.role = role;
+    const users = await User.find(filter).select('_id');
+    const docs = users.map(u => ({ user: u._id, type: 'system', title, body: body || '', link: '' }));
+    const created = await Notification.insertMany(docs);
+    const io = req.app.get('io');
+    created.forEach(n => io.to(`user:${n.user}`).emit('notification', n));
+    res.json({ message: `Sent to ${created.length} users` });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

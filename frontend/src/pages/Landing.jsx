@@ -1,92 +1,127 @@
 import { Link } from 'react-router-dom'
-import styles from './Landing.module.css'
+import { PublicNav } from '../components/AppShell'
+import { Avatar, RouteLine, Signature } from '../components/ui'
+import Icon from '../components/Icon'
+
+const FEATURES = [
+  { icon: 'sparkles', tone: 'primary', title: 'Smart route matching', text: 'We score every ride by pickup distance, drop distance, timing and trust — best matches first.' },
+  { icon: 'rupee', tone: 'success', title: 'Direct UPI, zero commission', text: 'Pay your co-traveller straight from GPay / PhonePe. No wallet top-ups, no platform cut.' },
+  { icon: 'key', tone: 'accent', title: 'OTP-verified boarding', text: 'Every rider gets a 4-digit code. The driver verifies it at pickup — no wrong-car mix-ups.' },
+  { icon: 'message', tone: 'info', title: 'In-ride chat', text: 'Coordinate pickup with one-tap quick replies. Your phone number stays private until you match.' },
+  { icon: 'navigation', tone: 'primary', title: 'Live trip tracking', text: 'Follow the driver on the map in real time once the ride starts. Share the trip with family.' },
+  { icon: 'alert', tone: 'danger', title: 'One-tap SOS', text: 'Alerts the safety team and your co-travellers with your live location, and calls your emergency contact.' },
+  { icon: 'shield', tone: 'success', title: 'Verified community', text: 'Government-ID verification, vehicle document checks and two-way ratings after every trip.' },
+  { icon: 'leaf', tone: 'success', title: 'Track your impact', text: 'See money saved and CO₂ avoided every month on your personal dashboard.' },
+]
+
+const STEPS = [
+  { title: 'Post or search', text: 'Offer empty seats in your car, or tell us where you need to go.' },
+  { title: 'Match & chat', text: 'Request a seat, get accepted, and plan pickup in the ride chat.' },
+  { title: 'Board with OTP', text: 'Share your 4-digit code with the driver and you are on your way.' },
+  { title: 'Split & rate', text: 'Pay your share by UPI in one tap, then rate each other.' },
+]
 
 export default function Landing() {
   return (
-    <div className={styles.page}>
-      <div className={styles.heroGrid} />
-      <div className={styles.orb1} /><div className={styles.orb2} />
+    <div className="landing">
+      <PublicNav />
 
-      <section className={styles.hero}>
-        <div className={styles.badge}><span className={styles.dot} /> Now Live in 24 Cities · India</div>
-        <h1 className={styles.h1}>Share the Road.<br /><span className="accent">Split the Fare.</span></h1>
-        <p className={styles.sub}>SplitFare connects vehicle owners with co-riders going the same way. Same origin, same destination — split the cost, save the planet.</p>
-        <div className={styles.heroBtns}>
-          <Link to="/register" className="btn btn-primary btn-lg">Get Started Free →</Link>
-          <Link to="/login" className="btn btn-secondary btn-lg">Sign In</Link>
-        </div>
-      </section>
-
-      <div className={styles.statsBar}>
-        {[['84,200+','Rides Completed'],['47%','Average Savings'],['12,800+','Active Users'],['320 Tons','CO₂ Saved']].map(([v,l],i) => (
-          <div key={i} className={styles.stat}>
-            <div className={styles.statVal}>{v}</div>
-            <div className={styles.statLabel}>{l}</div>
+      <section className="l-hero">
+        <div className="l-blob" style={{ width: 420, height: 420, background: '#8b5cf6', top: -120, left: -120 }} />
+        <div className="l-blob" style={{ width: 380, height: 380, background: '#ff8a3d', bottom: -160, right: -80, opacity: 0.3 }} />
+        <div className="wrap l-hero-grid">
+          <div className="rise">
+            <div className="l-badge"><b>NEW</b> Live tracking, chat & OTP boarding</div>
+            <h1>Going the same way?<br /><span className="grad-text">Split the fare.</span></h1>
+            <p>SplitFare matches drivers with empty seats to riders on the same route. Travel together, pay your share directly by UPI, and cut your commute cost by up to 75%.</p>
+            <div className="row-wrap">
+              <Link to="/register" className="btn btn-grad btn-lg">Start riding free <Icon name="arrowRight" size={18} /></Link>
+              <Link to="/login" className="btn btn-outline btn-lg">I have an account</Link>
+            </div>
+            <div className="row mt-24 small muted" style={{ gap: 18, flexWrap: 'wrap' }}>
+              <span className="row" style={{ gap: 6 }}><Icon name="check" size={16} style={{ color: 'var(--success)' }} />No commission</span>
+              <span className="row" style={{ gap: 6 }}><Icon name="check" size={16} style={{ color: 'var(--success)' }} />Verified users</span>
+              <span className="row" style={{ gap: 6 }}><Icon name="check" size={16} style={{ color: 'var(--success)' }} />Works on any phone</span>
+            </div>
           </div>
-        ))}
-      </div>
 
-      <section className={styles.section}>
-        <div className={styles.sectionHeader}>
-          <div className="section-tag">How It Works</div>
-          <h2 className="section-title">Genius Simple. Ridiculously Fair.</h2>
-          <p className="section-sub">Post your ride, get matched in seconds, travel together, split automatically.</p>
-        </div>
-        <div className={styles.stepsGrid}>
-          {[
-            { n:'01', icon:'📍', title:'Set Your Journey', desc:'Enter origin & destination. Pick your role — driver or rider. Set your departure time.' },
-            { n:'02', icon:'🔍', title:'Get Matched', desc:'Our algorithm finds the best match based on route overlap, timing, and ratings. Instant.' },
-            { n:'03', icon:'🚘', title:'Ride Together', desc:'Accept the match, track in real-time, meet at the pickup point. Both reach destination.' },
-            { n:'04', icon:'💸', title:'Auto Split Fare', desc:'Fare calculated on distance and riders. Pay digitally via UPI or Razorpay. Clean.' },
-          ].map((s,i) => (
-            <div key={i} className={styles.stepCard}>
-              <div className={styles.stepNum}>{s.n}</div>
-              <div className={styles.stepIcon}>{s.icon}</div>
-              <div className={styles.stepTitle}>{s.title}</div>
-              <div className={styles.stepDesc}>{s.desc}</div>
+          <div className="rise rise-2" style={{ position: 'relative' }}>
+            <div className="l-phone">
+              <div className="between mb-16">
+                <div className="row"><Avatar name="Rahul Verma" size={40} /><div><div className="bold small">Rahul Verma</div><div className="tiny faint">⭐ 4.9 · Honda City · 3 seats</div></div></div>
+                <div className="match-ring" style={{ '--p': 94 }}><span>94%</span></div>
+              </div>
+              <RouteLine origin={{ address: 'MP Nagar Zone 2, Bhopal' }} destination={{ address: 'Raja Bhoj Airport, Bhopal' }} />
+              <div className="soft-card card-pad-sm mt-16 between">
+                <div><div className="tiny faint bold">YOUR SHARE</div><div style={{ fontSize: '1.6rem', fontWeight: 800 }}>₹96</div></div>
+                <div style={{ textAlign: 'right' }}><div className="tiny faint bold">SOLO CAB</div><div className="muted" style={{ textDecoration: 'line-through', fontWeight: 700 }}>₹384</div></div>
+              </div>
+              <button className="btn btn-primary btn-block mt-16" tabIndex={-1}>Request seat</button>
             </div>
+            <div className="l-float hide-mobile" style={{ left: -10, top: 40 }}><span className="live-dot" />Driver 2 min away</div>
+            <div className="l-float hide-mobile" style={{ right: 24, bottom: -22, animationDelay: '1.5s' }}><Icon name="key" size={16} style={{ color: 'var(--accent)' }} />OTP 4821 verified</div>
+          </div>
+        </div>
+      </section>
+
+      <section style={{ paddingTop: 20 }}>
+        <div className="wrap card card-pad l-stats">
+          {[['Up to 75%', 'cheaper than a solo cab'], ['0%', 'platform commission'], ['4-digit', 'OTP at every pickup'], ['Real-time', 'tracking & chat']].map(([v, l]) => (
+            <div key={l} className="l-stat"><b className="grad-text">{v}</b><span>{l}</span></div>
           ))}
         </div>
       </section>
 
-      <section className={styles.section} style={{ background: 'var(--bg2)', padding: '80px 0' }}>
-        <div className={styles.sectionHeader}>
-          <div className="section-tag">Features</div>
-          <h2 className="section-title">Built for Modern India</h2>
-        </div>
-        <div className={styles.featGrid}>
-          {[
-            { icon:'⚡', title:'Instant Matching', desc:'Sub-second route overlap detection.' },
-            { icon:'🗺️', title:'Live GPS Tracking', desc:'Real-time tracking with OpenStreetMap.' },
-            { icon:'🛡️', title:'Verified Users', desc:'Aadhaar, PAN, DL — admin-verified.' },
-            { icon:'💳', title:'UPI & Razorpay', desc:'Pay via UPI, PhonePe, Google Pay.' },
-            { icon:'👥', title:'Multi-Rider Splits', desc:'Split 2, 3, or 4 ways.' },
-            { icon:'🌿', title:'CO₂ Tracker', desc:'See your environmental impact per ride.' },
-            { icon:'⭐', title:'Rating System', desc:'Build trust with community ratings.' },
-            { icon:'📱', title:'Real-time Alerts', desc:'Socket.IO live notifications.' },
-          ].map((f,i) => (
-            <div key={i} className={styles.featCard}>
-              <div className={styles.featIcon}>{f.icon}</div>
-              <div className={styles.featTitle}>{f.title}</div>
-              <div className={styles.featDesc}>{f.desc}</div>
-            </div>
-          ))}
+      <section>
+        <div className="wrap">
+          <div className="l-center"><div className="eyebrow">How it works</div><h2>From search to drop-off in four steps</h2></div>
+          <div className="grid g-4">
+            {STEPS.map((s, i) => (
+              <div key={s.title} className="card card-pad">
+                <div className="l-step-n">0{i + 1}</div>
+                <h3 style={{ fontSize: '1.05rem', marginBottom: 6 }}>{s.title}</h3>
+                <p className="muted small">{s.text}</p>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 
-      <section className={styles.cta}>
-        <div className={styles.ctaOrb} />
-        <h2 className="section-title" style={{ textAlign:'center' }}>Ready to Split Your First Fare?</h2>
-        <p className="section-sub" style={{ textAlign:'center', margin:'16px auto 40px', maxWidth:480 }}>Join thousands of commuters saving money every day. Free to join, always.</p>
-        <div style={{ display:'flex', justifyContent:'center', gap:16, flexWrap:'wrap' }}>
-          <Link to="/register" className="btn btn-primary btn-lg">Create Free Account →</Link>
-          <Link to="/login" className="btn btn-secondary btn-lg">Sign In</Link>
+      <section style={{ background: 'var(--surface)', borderTop: '1px solid var(--border)', borderBottom: '1px solid var(--border)' }}>
+        <div className="wrap">
+          <div className="l-center"><div className="eyebrow">Features</div><h2>Everything a shared ride needs</h2><p>Built for daily office commutes, college runs and intercity trips.</p></div>
+          <div className="grid g-4">
+            {FEATURES.map(f => (
+              <div key={f.title} className="l-feature">
+                <div className={`ic tone-${f.tone}`}><Icon name={f.icon} size={22} /></div>
+                <h3>{f.title}</h3>
+                <p>{f.text}</p>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 
-      <footer className={styles.footer}>
-        <div className={styles.footerLogo}>⚡ SplitFare</div>
-        <div className={styles.footerText}>© 2025 SplitFare. Built with ❤️ for India's commuters.</div>
+      <section style={{ paddingTop: 0 }}>
+        <div className="wrap hero-card card-pad" style={{ padding: 'clamp(28px, 5vw, 56px)', textAlign: 'center' }}>
+          <h2 style={{ fontSize: 'clamp(1.6rem, 4vw, 2.4rem)', color: '#fff' }}>Your next ride is already going your way.</h2>
+          <p style={{ opacity: 0.9, margin: '12px auto 24px', maxWidth: 520 }}>Join free in under a minute. Offer a seat or find one today.</p>
+          <div className="row-wrap" style={{ justifyContent: 'center' }}>
+            <Link to="/register" className="btn btn-white btn-lg">Create free account</Link>
+            <Link to="/login" className="btn btn-glass btn-lg">Log in</Link>
+          </div>
+        </div>
+      </section>
+
+      <section className="l-signature">
+        <Signature />
+      </section>
+
+      <footer className="l-footer">
+        <div className="wrap between" style={{ flexWrap: 'wrap' }}>
+          <div className="row"><span className="brand-mark" style={{ width: 30, height: 30 }}><Icon name="route" size={16} /></span><b>SplitFare</b><span className="faint small">© {new Date().getFullYear()}</span></div>
+          <span className="faint small">Share the ride, split the cost</span>
+        </div>
       </footer>
     </div>
   )

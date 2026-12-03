@@ -1,84 +1,90 @@
+import { lazy, Suspense } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './utils/AuthContext'
 import { SocketProvider } from './utils/SocketContext'
-import Navbar from './components/Navbar'
-import Notifications from './components/Notifications'
+import AppShell from './components/AppShell'
+import { Loader } from './components/ui'
 
-// Pages
 import Landing from './pages/Landing'
 import Login from './pages/Login'
 import Register from './pages/Register'
-import Dashboard from './pages/Dashboard'
-import BookRide from './pages/BookRide'
-import MyRides from './pages/MyRides'
-import RideDetail from './pages/RideDetail'
-import Matches from './pages/Matches'
-import Vehicles from './pages/Vehicles'
-import Profile from './pages/Profile'
-import Payments from './pages/Payments'
-import AdminDashboard from './pages/admin/AdminDashboard'
-import AdminUsers from './pages/admin/AdminUsers'
-import AdminUserDetail from './pages/admin/AdminUserDetail'
-import AdminVehicles from './pages/admin/AdminVehicles'
-import AdminRides from './pages/admin/AdminRides'
-import AdminPayments from './pages/admin/AdminPayments'
 
-function PrivateRoute({ children, adminOnly = false }) {
+// Code-split everything behind login so the landing page loads fast on mobile
+const Dashboard = lazy(() => import('./pages/Dashboard'))
+const PostRide = lazy(() => import('./pages/PostRide'))
+const FindRides = lazy(() => import('./pages/FindRides'))
+const MyRides = lazy(() => import('./pages/MyRides'))
+const RideDetail = lazy(() => import('./pages/RideDetail'))
+const Vehicles = lazy(() => import('./pages/Vehicles'))
+const Profile = lazy(() => import('./pages/Profile'))
+const Payments = lazy(() => import('./pages/Payments'))
+const NotificationsPage = lazy(() => import('./pages/Notifications'))
+const UserProfile = lazy(() => import('./pages/UserProfile'))
+const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'))
+const AdminUsers = lazy(() => import('./pages/admin/AdminUsers'))
+const AdminUserDetail = lazy(() => import('./pages/admin/AdminUserDetail'))
+const AdminVehicles = lazy(() => import('./pages/admin/AdminVehicles'))
+const AdminRides = lazy(() => import('./pages/admin/AdminRides'))
+const AdminPayments = lazy(() => import('./pages/admin/AdminPayments'))
+const AdminBroadcast = lazy(() => import('./pages/admin/AdminBroadcast'))
+
+function Private({ children, admin = false, userOnly = false }) {
   const { user, loading } = useAuth()
-  if (loading) return <div className="flex-center" style={{ height: '100vh' }}><div className="spinner spinner-lg" /></div>
+  if (loading) return <Loader />
   if (!user) return <Navigate to="/login" replace />
-  if (adminOnly && user.role !== 'admin') return <Navigate to="/dashboard" replace />
+  if (admin && user.role !== 'admin') return <Navigate to="/dashboard" replace />
+  if (userOnly && user.role === 'admin') return <Navigate to="/admin" replace />
   return children
 }
 
-function PublicRoute({ children }) {
+function Public({ children }) {
   const { user, loading } = useAuth()
-  if (loading) return <div className="flex-center" style={{ height: '100vh' }}><div className="spinner spinner-lg" /></div>
-  if (user) return <Navigate to="/dashboard" replace />
+  if (loading) return <Loader />
+  if (user) return <Navigate to={user.role === 'admin' ? '/admin' : '/dashboard'} replace />
   return children
 }
 
-function AppInner() {
-  const { user } = useAuth()
-  return (
-    <>
-      <Navbar />
-      {user && <Notifications />}
-      <Routes>
-        {/* Public */}
-        <Route path="/" element={<Landing />} />
-        <Route path="/login" element={<PublicRoute><Login /></PublicRoute>} />
-        <Route path="/register" element={<PublicRoute><Register /></PublicRoute>} />
-
-        {/* User */}
-        <Route path="/dashboard" element={<PrivateRoute><Dashboard /></PrivateRoute>} />
-        <Route path="/book" element={<PrivateRoute><BookRide /></PrivateRoute>} />
-        <Route path="/rides" element={<PrivateRoute><MyRides /></PrivateRoute>} />
-        <Route path="/rides/:id" element={<PrivateRoute><RideDetail /></PrivateRoute>} />
-        <Route path="/matches" element={<PrivateRoute><Matches /></PrivateRoute>} />
-        <Route path="/vehicles" element={<PrivateRoute><Vehicles /></PrivateRoute>} />
-        <Route path="/profile" element={<PrivateRoute><Profile /></PrivateRoute>} />
-        <Route path="/payments" element={<PrivateRoute><Payments /></PrivateRoute>} />
-
-        {/* Admin */}
-        <Route path="/admin" element={<PrivateRoute adminOnly><AdminDashboard /></PrivateRoute>} />
-        <Route path="/admin/users" element={<PrivateRoute adminOnly><AdminUsers /></PrivateRoute>} />
-        <Route path="/admin/users/:id" element={<PrivateRoute adminOnly><AdminUserDetail /></PrivateRoute>} />
-        <Route path="/admin/vehicles" element={<PrivateRoute adminOnly><AdminVehicles /></PrivateRoute>} />
-        <Route path="/admin/rides" element={<PrivateRoute adminOnly><AdminRides /></PrivateRoute>} />
-        <Route path="/admin/payments" element={<PrivateRoute adminOnly><AdminPayments /></PrivateRoute>} />
-
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </>
-  )
-}
+const U = (el) => <Private userOnly>{el}</Private>
+const A = (el) => <Private admin>{el}</Private>
 
 export default function App() {
   return (
     <AuthProvider>
       <SocketProvider>
-        <AppInner />
+        <Suspense fallback={<Loader />}>
+          <Routes>
+            <Route path="/" element={<Landing />} />
+            <Route path="/login" element={<Public><Login /></Public>} />
+            <Route path="/register" element={<Public><Register /></Public>} />
+            <Route path="/about" element={<Navigate to="/" replace />} />
+
+            <Route element={<Private><AppShell /></Private>}>
+              <Route path="/dashboard" element={U(<Dashboard />)} />
+              <Route path="/post" element={U(<PostRide />)} />
+              <Route path="/find" element={U(<FindRides />)} />
+              <Route path="/rides" element={U(<MyRides />)} />
+              <Route path="/rides/:id" element={<RideDetail />} />
+              <Route path="/vehicles" element={U(<Vehicles />)} />
+              <Route path="/payments" element={U(<Payments />)} />
+              <Route path="/notifications" element={<NotificationsPage />} />
+              <Route path="/profile" element={<Profile />} />
+              <Route path="/u/:id" element={<UserProfile />} />
+
+              <Route path="/admin" element={A(<AdminDashboard />)} />
+              <Route path="/admin/users" element={A(<AdminUsers />)} />
+              <Route path="/admin/users/:id" element={A(<AdminUserDetail />)} />
+              <Route path="/admin/vehicles" element={A(<AdminVehicles />)} />
+              <Route path="/admin/rides" element={A(<AdminRides />)} />
+              <Route path="/admin/payments" element={A(<AdminPayments />)} />
+              <Route path="/admin/broadcast" element={A(<AdminBroadcast />)} />
+            </Route>
+
+            {/* Old URLs */}
+            <Route path="/book" element={<Navigate to="/post" replace />} />
+            <Route path="/matches" element={<Navigate to="/find" replace />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Suspense>
       </SocketProvider>
     </AuthProvider>
   )

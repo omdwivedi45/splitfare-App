@@ -1,6 +1,8 @@
 # ⚡ SplitFare — Complete Deployment Guide
 
-> Full-stack ride-sharing app with real auth, live matching, Google Maps, Razorpay payments, and admin panel.
+> Full-stack ride-sharing app: live matching, OTP boarding, in-ride chat, live tracking, SOS, direct UPI payments and an admin console.
+>
+> Designed & developed by **Omprakash Dwivedi** · AI Developer
 
 ---
 
@@ -232,120 +234,60 @@ mongoose.connect(process.env.MONGODB_URI).then(async () => {
 
 ---
 
-## 🗺️ Update Google Maps API Key in HTML
+## ✅ Features
 
-Open `frontend/index.html` and replace:
-```html
-<script async src="https://maps.googleapis.com/maps/api/js?key=YOUR_GOOGLE_MAPS_API_KEY&libraries=places,geometry"></script>
-```
-With your actual key:
-```html
-<script async src="https://maps.googleapis.com/maps/api/js?key=AIzaSy_YOUR_ACTUAL_KEY&libraries=places,geometry"></script>
-```
+**Riders & drivers**
+- Offer seats (driver) or request a lift (rider), with live route preview, road distance and fare split
+- Address autocomplete (OpenStreetMap), "use my current location", saved places (Home / Work …)
+- Smart route matching — score combines pickup/drop distance, timing and driver rating
+- Browse feed of upcoming rides with text, day and role filters
+- Request → accept / decline → **4-digit OTP boarding** verified by the driver
+- **In-ride chat** with quick replies and typing indicator
+- **Live GPS tracking** during the trip (Socket.IO)
+- **SOS** — alerts admins + co-travellers with live location, then offers to call your emergency contact / 112
+- Share trip link (Web Share API / copy)
+- Direct **UPI payments** (QR + deep link + UTR proof), driver confirms; cash settlement; payment reminders
+- Two-way **ratings & reviews** after completion, public profiles
+- Dashboard with upcoming trips, seat requests, money owed / to receive, 6-month activity chart
+- In-app **notification centre** (persisted + live), women-only rides, ID verification with image upload
+- Light / dark / auto theme, mobile bottom navigation, installable web-app manifest
 
----
+**Admin console**
+- KPIs and charts, verification queue (user IDs + vehicle documents with image preview)
+- Enable/disable users, force-cancel rides, **broadcast announcements**, CSV exports
 
-## ✅ Feature Checklist
-
-| Feature | Status |
-|---|---|
-| User Registration (Rider / Driver / Both) | ✅ |
-| JWT Authentication | ✅ |
-| Google Maps Route Visualization | ✅ |
-| Geocoding (address → coordinates) | ✅ |
-| Smart Ride Matching (Haversine + scoring) | ✅ |
-| Real-time Socket.IO notifications | ✅ |
-| Request / Accept / Reject matches | ✅ |
-| Start / Complete / Cancel rides | ✅ |
-| Fare calculation (distance × rate ÷ riders) | ✅ |
-| Razorpay payment integration | ✅ |
-| Vehicle registration with docs | ✅ |
-| Government ID verification (Aadhaar/PAN/DL) | ✅ |
-| Star rating system | ✅ |
-| CO₂ savings tracker | ✅ |
-| Emergency contact | ✅ |
-| Admin: Full user management | ✅ |
-| Admin: Verify / reject users | ✅ |
-| Admin: Verify / reject vehicles | ✅ |
-| Admin: All rides with filters | ✅ |
-| Admin: All payments | ✅ |
-| Admin: Live analytics dashboard | ✅ |
-| Admin: Individual user deep-dive | ✅ |
-| Deploy-ready (Railway + Vercel) | ✅ |
-
----
-
-## 🔧 Common Issues & Fixes
-
-**CORS Error:**
-→ Make sure `FRONTEND_URL` in backend `.env` matches your exact Vercel URL
-
-**Socket not connecting:**
-→ Railway/Render must support WebSockets — both do on free tier
-
-**Google Maps not loading:**
-→ Enable all 4 APIs in Google Cloud Console. Check API key restrictions.
-
-**Razorpay payment failing:**
-→ Use test key `rzp_test_...` for development. Switch to `rzp_live_...` for production.
-
-**MongoDB connection refused:**
-→ Check that IP `0.0.0.0/0` is whitelisted in Atlas → Network Access
+**Security**
+- Signup can never self-assign `admin`; `/api/auth/seed-live` requires `SEED_KEY`
+- Socket.IO connections are JWT-authenticated; ride rooms only for participants
+- Phone numbers hidden from non-participants; OTPs only shown to the rider
+- Server-side checks for seats, ride state transitions, duplicate UTRs, one rating per person
 
 ---
 
 ## 📞 API Endpoints Reference
 
 ```
-POST   /api/auth/register              Register new user
-POST   /api/auth/login                 Login
-GET    /api/auth/me                    Get current user
-PUT    /api/auth/update-profile        Update profile
-PUT    /api/auth/submit-verification   Submit ID docs
+AUTH        POST /api/auth/register | /login       GET /api/auth/me
+            PUT  /api/auth/update-profile | /submit-verification
+            POST /api/auth/change-password         GET /api/auth/seed-live?key=SEED_KEY
 
-POST   /api/rides                      Post a ride
-GET    /api/rides/find                 Find matching rides
-GET    /api/rides/my                   My rides
-GET    /api/rides/:id                  Ride detail
-POST   /api/rides/:id/request          Request to join
-POST   /api/rides/:id/accept/:userId   Accept a rider
-POST   /api/rides/:id/start            Start ride
-POST   /api/rides/:id/complete         Complete ride
-POST   /api/rides/:id/cancel           Cancel ride
-POST   /api/rides/:id/rate             Rate after ride
+RIDES       POST /api/rides                        GET /api/rides/find | /browse | /my | /joined | /upcoming | /:id
+            POST /api/rides/:id/request | /leave | /start | /complete | /cancel | /rate | /sos
+            POST /api/rides/:id/accept/:userId | /reject/:userId | /board/:userId   (OTP)
+            GET|POST /api/rides/:id/messages       (ride chat)
 
-POST   /api/vehicles                   Add vehicle
-GET    /api/vehicles/my                My vehicles
-PUT    /api/vehicles/:id               Update vehicle
-DELETE /api/vehicles/:id               Remove vehicle
+PAYMENTS    GET  /api/payments/my | /for-ride/:rideId
+            POST /api/payments/initiate | /submit-reference | /confirm/:id | /cash/:id | /remind/:id
 
-POST   /api/payments/create-order      Create Razorpay order
-POST   /api/payments/verify            Verify payment
-GET    /api/payments/my                My transactions
-
-GET    /api/admin/dashboard            Full platform stats
-GET    /api/admin/users                All users (search/filter)
-GET    /api/admin/users/:id            User detail + vehicles + rides
-PUT    /api/admin/users/:id/verify     Approve/reject user
-PUT    /api/admin/users/:id/toggle     Enable/disable user
-GET    /api/admin/vehicles             All vehicles
-PUT    /api/admin/vehicles/:id/verify  Approve/reject vehicle
-GET    /api/admin/rides                All rides
-GET    /api/admin/payments             All payments
+USERS       GET  /api/users/me/insights | /:id     NOTIFICATIONS  GET /api/notifications, PUT /read-all, PUT /:id/read, DELETE /
+VEHICLES    POST /api/vehicles, GET /my, PUT /:id, DELETE /:id
+ADMIN       GET  /api/admin/dashboard | /users | /users/:id | /vehicles | /rides | /payments
+            PUT  /api/admin/users/:id/verify | /users/:id/toggle | /vehicles/:id/verify
+            POST /api/admin/rides/:id/cancel | /broadcast
 ```
 
----
-
-## 🌱 Next Features to Add
-
-- [ ] Push notifications (Firebase FCM)
-- [ ] OTP phone verification (Twilio / MSG91)
-- [ ] Ride chat between driver and rider
-- [ ] Female-only ride filter enforcement
-- [ ] Scheduled/recurring rides
-- [ ] Referral system
-- [ ] Mobile app (React Native)
+Maps use free OpenStreetMap tiles + OSRM routing — no Google Maps key needed.
 
 ---
 
-*Built with Node.js · MongoDB · Express · React · Vite · Socket.IO · Google Maps · Razorpay*
+*Built with Node.js · MongoDB · Express · React · Vite · Socket.IO · Leaflet/OpenStreetMap · UPI — by Omprakash Dwivedi, AI Developer*
