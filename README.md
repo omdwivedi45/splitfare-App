@@ -125,7 +125,7 @@ PORT=5000
 NODE_ENV=production
 MONGODB_URI=mongodb+srv://user:pass@cluster0.xxxxx.mongodb.net/splitfare
 JWT_SECRET=your_64_char_random_hex_string_here
-FRONTEND_URL=https://splitfare.vercel.app
+FRONTEND_URL=https://splitfare-in.vercel.app
 RAZORPAY_KEY_ID=rzp_test_xxxxxxxxxxxxxx
 RAZORPAY_KEY_SECRET=xxxxxxxxxxxxxxxxxxxxxxxx
 CLOUDINARY_CLOUD_NAME=your_cloud_name
@@ -169,7 +169,7 @@ VITE_GOOGLE_MAPS_KEY=AIzaSy_your_key
 4. Add environment variables:
    - `VITE_API_URL` = your Railway backend URL + `/api`
    - `VITE_SOCKET_URL` = your Railway backend URL
-5. Click Deploy → Get your URL: `https://splitfare.vercel.app`
+5. Click Deploy → Get your URL: `https://splitfare-in.vercel.app`
 6. Update `FRONTEND_URL` in your Railway backend env to this Vercel URL
 
 ---

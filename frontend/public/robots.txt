@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /profile
+Disallow: /payments
+
+Sitemap: https://splitfare-in.vercel.app/sitemap.xml
