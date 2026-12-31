@@ -436,7 +436,7 @@ tbody tr:hover td { background: var(--surface-2); }
 
 /* ══ Phone frame ═════════════════════════════════════════════ */
 body { background: var(--desk); }
-#root { max-width: var(--app-w); margin: 0 auto; background: var(--bg); box-shadow: 0 0 60px rgba(15,27,51,0.12); position: relative; }
+#root { max-width: var(--app-w); margin: 0 auto; min-height: 100vh; min-height: 100dvh; background: var(--bg); box-shadow: 0 0 60px rgba(15,27,51,0.12); position: relative; }
 h1, h2, h3, h4 { font-weight: 700; letter-spacing: -0.015em; }
 .hide-mobile { display: none !important; }
 

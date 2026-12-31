@@ -57,6 +57,7 @@ function AnimatedRoutes() {
 
   useEffect(() => {
     if (location.pathname !== shown.pathname) setStage('out')
+    else if (location.key !== shown.key) setShown(location)
   }, [location, shown])
 
   return (
