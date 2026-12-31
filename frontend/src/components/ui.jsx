@@ -122,16 +122,3 @@ export function ImageUpload({ value, onChange, label = 'Upload image', maxSize =
     </label>
   )
 }
-
-// The developer's signature — rendered once, at the end of the landing page.
-export function Signature() {
-  return (
-    <div className="signature" aria-label="Omprakash Dwivedi, AI Developer">
-      <div className="sig-name">Omprakash Dwivedi</div>
-      <svg className="sig-swoosh" viewBox="0 0 240 24" aria-hidden="true">
-        <path d="M6 16 C 60 6, 120 22, 176 10 S 228 8, 234 4" />
-      </svg>
-      <div className="sig-role">AI Developer</div>
-    </div>
-  )
-}

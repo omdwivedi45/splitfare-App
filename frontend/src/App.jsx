@@ -1,5 +1,5 @@
-import { lazy, Suspense } from 'react'
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { AuthProvider, useAuth } from './utils/AuthContext'
 import { SocketProvider } from './utils/SocketContext'
 import AppShell from './components/AppShell'
@@ -50,46 +50,67 @@ function Public({ children }) {
 const U = (el) => <Private userOnly>{el}</Private>
 const A = (el) => <Private admin>{el}</Private>
 
+function AnimatedRoutes() {
+  const location = useLocation()
+  const [shown, setShown] = useState(location)
+  const [stage, setStage] = useState('in')
+
+  useEffect(() => {
+    if (location.pathname !== shown.pathname) setStage('out')
+  }, [location, shown])
+
+  return (
+    <div
+      className={`page-fade ${stage}`}
+      onAnimationEnd={e => {
+        if (e.target === e.currentTarget && stage === 'out') { setShown(location); setStage('in') }
+      }}
+    >
+      <Routes location={shown}>
+        <Route path="/" element={<Landing />} />
+        <Route path="/login" element={<Public><Login /></Public>} />
+        <Route path="/register" element={<Public><Register /></Public>} />
+        <Route path="/about" element={<Navigate to="/" replace />} />
+
+        <Route element={<Private><AppShell /></Private>}>
+          <Route path="/dashboard" element={U(<Dashboard />)} />
+          <Route path="/commute" element={U(<Commute />)} />
+          <Route path="/post" element={U(<PostRide />)} />
+          <Route path="/find" element={U(<FindRides />)} />
+          <Route path="/rides" element={U(<MyRides />)} />
+          <Route path="/rides/:id" element={<RideOverview />} />
+          <Route path="/rides/:id/carpool" element={<RideDetail />} />
+          <Route path="/rides/:id/reserve" element={U(<Reserve />)} />
+          <Route path="/vehicles" element={U(<Vehicles />)} />
+          <Route path="/payments" element={U(<Payments />)} />
+          <Route path="/notifications" element={<NotificationsPage />} />
+          <Route path="/profile" element={<Profile />} />
+          <Route path="/u/:id" element={<UserProfile />} />
+
+          <Route path="/admin" element={A(<AdminDashboard />)} />
+          <Route path="/admin/users" element={A(<AdminUsers />)} />
+          <Route path="/admin/users/:id" element={A(<AdminUserDetail />)} />
+          <Route path="/admin/vehicles" element={A(<AdminVehicles />)} />
+          <Route path="/admin/rides" element={A(<AdminRides />)} />
+          <Route path="/admin/payments" element={A(<AdminPayments />)} />
+          <Route path="/admin/broadcast" element={A(<AdminBroadcast />)} />
+        </Route>
+
+        {/* Old URLs */}
+        <Route path="/book" element={<Navigate to="/post" replace />} />
+        <Route path="/matches" element={<Navigate to="/find" replace />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </div>
+  )
+}
+
 export default function App() {
   return (
     <AuthProvider>
       <SocketProvider>
         <Suspense fallback={<Loader />}>
-          <Routes>
-            <Route path="/" element={<Landing />} />
-            <Route path="/login" element={<Public><Login /></Public>} />
-            <Route path="/register" element={<Public><Register /></Public>} />
-            <Route path="/about" element={<Navigate to="/" replace />} />
-
-            <Route element={<Private><AppShell /></Private>}>
-              <Route path="/dashboard" element={U(<Dashboard />)} />
-              <Route path="/commute" element={U(<Commute />)} />
-              <Route path="/post" element={U(<PostRide />)} />
-              <Route path="/find" element={U(<FindRides />)} />
-              <Route path="/rides" element={U(<MyRides />)} />
-              <Route path="/rides/:id" element={<RideOverview />} />
-              <Route path="/rides/:id/carpool" element={<RideDetail />} />
-              <Route path="/rides/:id/reserve" element={U(<Reserve />)} />
-              <Route path="/vehicles" element={U(<Vehicles />)} />
-              <Route path="/payments" element={U(<Payments />)} />
-              <Route path="/notifications" element={<NotificationsPage />} />
-              <Route path="/profile" element={<Profile />} />
-              <Route path="/u/:id" element={<UserProfile />} />
-
-              <Route path="/admin" element={A(<AdminDashboard />)} />
-              <Route path="/admin/users" element={A(<AdminUsers />)} />
-              <Route path="/admin/users/:id" element={A(<AdminUserDetail />)} />
-              <Route path="/admin/vehicles" element={A(<AdminVehicles />)} />
-              <Route path="/admin/rides" element={A(<AdminRides />)} />
-              <Route path="/admin/payments" element={A(<AdminPayments />)} />
-              <Route path="/admin/broadcast" element={A(<AdminBroadcast />)} />
-            </Route>
-
-            {/* Old URLs */}
-            <Route path="/book" element={<Navigate to="/post" replace />} />
-            <Route path="/matches" element={<Navigate to="/find" replace />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+          <AnimatedRoutes />
         </Suspense>
       </SocketProvider>
     </AuthProvider>

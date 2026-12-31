@@ -14,64 +14,6 @@ export function Logo({ size = 110 }) {
   )
 }
 
-const Leaf = ({ x, y, r, s = 1, c }) => (
-  <g transform={`translate(${x} ${y}) rotate(${r}) scale(${s})`}>
-    <path d="M0 0C22-30 66-28 92 0 66 28 22 30 0 0z" fill={c} />
-    <path d="M4 0h76" stroke="#fff" strokeOpacity=".25" strokeWidth="2" />
-  </g>
-)
-
-export function LeafArt({ className }) {
-  const greens = ['#1f7a4d', '#2e9e63', '#145c3b', '#48b377']
-  const leaves = Array.from({ length: 34 }, (_, i) => ({
-    x: (i * 83) % 330 - 30, y: (i * 137) % 380 - 10, r: (i * 71) % 360, s: 0.8 + (i % 4) * 0.22, c: greens[i % 4],
-  }))
-  return (
-    <svg className={className} viewBox="0 0 320 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <rect width="320" height="360" fill="#0f3d2a" />
-      {leaves.map((l, i) => <Leaf key={i} {...l} />)}
-    </svg>
-  )
-}
-
-const Person = ({ x, skin, hair, top, long }) => (
-  <g transform={`translate(${x} 0)`}>
-    {long && <path d="M-40 150c0-60 80-60 80 0v60h-80z" fill={hair} />}
-    <path d="M-62 360V268c0-40 26-58 62-58s62 18 62 58v92z" fill={top} />
-    <rect x="-12" y="180" width="24" height="38" rx="10" fill={skin} />
-    <circle cy="152" r="38" fill={skin} />
-    <path d={long ? 'M-40 150c4-52 76-52 80 0-26-6-52-18-62-32-2 16-8 26-18 32z' : 'M-40 146c-6-56 86-56 80 0-10-22-70-22-80 0z'} fill={hair} />
-    <circle cx="-13" cy="156" r="3.5" fill="#1a1638" /><circle cx="13" cy="156" r="3.5" fill="#1a1638" />
-    <path d="M-12 170q12 10 24 0" stroke="#1a1638" strokeWidth="3" fill="none" strokeLinecap="round" />
-  </g>
-)
-
-export function SocialArt({ className }) {
-  return (
-    <svg className={className} viewBox="0 0 320 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <rect width="320" height="360" fill="#d9eef8" />
-      <circle cx="262" cy="62" r="30" fill="#ffd166" />
-      <path d="M0 230h40v-70h38v40h30v-90h44v120h36v-60h40v-40h46v70h46v160H0z" fill="#b5dcef" />
-      <Person x={98} skin="#a86b45" hair="#1d1512" top="#38299e" />
-      <Person x={220} skin="#eab890" hair="#7a4a26" top="#f2b134" long />
-    </svg>
-  )
-}
-
-export function RideArt({ className }) {
-  return (
-    <svg className={className} viewBox="0 0 320 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <rect width="320" height="360" fill="#eef1f4" />
-      <path d="M-20 90h360M-20 280h360M70-20v400M250-20v400M-20 340 340 60" stroke="#fff" strokeWidth="16" fill="none" />
-      <path d="M180 110h52v60h-52zM96 200h60v52H96z" fill="#cfe8d2" />
-      <path d="M70 300V190q0-20 20-20h140q20 0 20-20V80" stroke="#5b48e0" strokeWidth="8" fill="none" strokeLinecap="round" />
-      <circle cx="70" cy="300" r="13" fill="#fff" stroke="#5b48e0" strokeWidth="7" />
-      <path d="M250 92c-30-34-24-58 0-58s30 24 0 58z" fill="#38299e" /><circle cx="250" cy="55" r="8" fill="#fff" />
-      <g transform="translate(160 170)"><rect x="-34" y="-17" width="68" height="34" rx="13" fill="#1a1638" /><rect x="-14" y="-12" width="30" height="24" rx="7" fill="#b9b0fa" /></g>
-    </svg>
-  )
-}
-
 export function FaceArt({ kind }) {
   const f = kind === 'female'
   if (kind === 'other') {
@@ -84,16 +26,6 @@ export function FaceArt({ kind }) {
       <circle cx="24" cy="21" r="10" fill="#e9b58c" />
       <path d={f ? 'M14 20c0-14 20-14 20 0-8-1-13-4-15-8-1 4-2 7-5 8z' : 'M13 20c-1-16 23-16 22 0-4-6-18-6-22 0z'} fill={f ? '#7a4a26' : '#c2571a'} />
       <circle cx="20.5" cy="22" r="1.3" fill="#1a1638" /><circle cx="27.5" cy="22" r="1.3" fill="#1a1638" />
-    </svg>
-  )
-}
-
-export function Shards() {
-  return (
-    <svg className="shards" viewBox="0 0 430 110" preserveAspectRatio="none" aria-hidden="true">
-      <path d="M0 12 170 110H0z" fill="#b44be8" />
-      <path d="M50 110 330 34 290 110z" fill="#8fb4f5" />
-      <path d="M430 6 200 110h230z" fill="#5b9bf0" />
     </svg>
   )
 }
