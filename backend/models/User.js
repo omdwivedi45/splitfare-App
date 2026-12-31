@@ -10,6 +10,8 @@ const userSchema = new mongoose.Schema({
   avatar: { type: String, default: '' },
   gender: { type: String, enum: ['male', 'female', 'other'], required: true },
 
+  ageGroup: { type: String, enum: ['', '15-20', '21-30', '31-40', '41-50', '50+'], default: '' },
+
   // Verification
   isVerified: { type: Boolean, default: false },
   isPhoneVerified: { type: Boolean, default: false },
@@ -45,6 +47,13 @@ const userSchema = new mongoose.Schema({
     lng: Number,
     city: String,
   }],
+
+  // Weekly commute preference
+  commute: {
+    days: [String],
+    leaveHome: String,
+    leaveWork: String
+  },
 
   // Emergency contact
   emergencyContact: {

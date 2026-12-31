@@ -59,7 +59,7 @@ export const PAY_STATUS = {
 }
 export const VEHICLE_ICON = { bike: '🏍️', car: '🚗', suv: '🚙', auto: '🛺' }
 
-const PALETTE = ['#5046e5', '#8b5cf6', '#ff8a3d', '#12a150', '#0b8fd6', '#e5484d', '#d946ef', '#0d9488']
+const PALETTE = ['#5b48e0', '#38299e', '#f08a3c', '#12a150', '#0b8fd6', '#e5484d', '#d946ef', '#0d9488']
 export const colorFor = (s = '') => PALETTE[[...String(s)].reduce((a, c) => a + c.charCodeAt(0), 0) % PALETTE.length]
 export const initials = (name = '') => name.trim().split(/\s+/).slice(0, 2).map(w => w[0]?.toUpperCase()).join('') || '?'
 export const firstName = (name = '') => name.trim().split(/\s+/)[0] || ''

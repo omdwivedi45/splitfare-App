@@ -27,12 +27,12 @@ router.post('/register', [
   if (!errors.isEmpty()) return res.status(400).json({ message: firstError(errors), errors: errors.array() });
 
   try {
-    const { name, email, phone, password, gender, role, city } = req.body;
+    const { name, email, phone, password, gender, role, city, ageGroup } = req.body;
     const exists = await User.findOne({ $or: [{ email: email.toLowerCase() }, { phone }] });
     if (exists) return res.status(400).json({ message: 'Email or phone already registered' });
 
     const user = await User.create({
-      name, email, phone, password, gender, city: city || '',
+      name, email, phone, password, gender, city: city || '', ageGroup: ageGroup || '',
       role: SELF_ROLES.includes(role) ? role : 'rider',
     });
     res.status(201).json({ token: signToken(user._id), user: user.toPublicJSON() });
@@ -73,7 +73,7 @@ router.get('/me', auth, async (req, res) => {
 // PUT /api/auth/update-profile
 router.put('/update-profile', auth, async (req, res) => {
   try {
-    const allowed = ['name', 'phone', 'address', 'city', 'state', 'emergencyContact', 'avatar', 'fcmToken', 'upiId', 'bio', 'savedPlaces'];
+    const allowed = ['name', 'phone', 'address', 'city', 'state', 'emergencyContact', 'avatar', 'fcmToken', 'upiId', 'bio', 'savedPlaces', 'commute'];
     const updates = {};
     allowed.forEach(key => { if (req.body[key] !== undefined) updates[key] = req.body[key]; });
 

@@ -3,7 +3,7 @@
   "short_name": "SplitFare",
   "start_url": "/dashboard",
   "display": "standalone",
-  "background_color": "#f5f6fa",
-  "theme_color": "#5046e5",
+  "background_color": "#ffffff",
+  "theme_color": "#5b48e0",
   "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
 }

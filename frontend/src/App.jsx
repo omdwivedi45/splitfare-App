@@ -19,6 +19,9 @@ const Vehicles = lazy(() => import('./pages/Vehicles'))
 const Profile = lazy(() => import('./pages/Profile'))
 const Payments = lazy(() => import('./pages/Payments'))
 const NotificationsPage = lazy(() => import('./pages/Notifications'))
+const RideOverview = lazy(() => import('./pages/RideOverview'))
+const Reserve = lazy(() => import('./pages/Reserve'))
+const Commute = lazy(() => import('./pages/Commute'))
 const UserProfile = lazy(() => import('./pages/UserProfile'))
 const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'))
 const AdminUsers = lazy(() => import('./pages/admin/AdminUsers'))
@@ -60,10 +63,13 @@ export default function App() {
 
             <Route element={<Private><AppShell /></Private>}>
               <Route path="/dashboard" element={U(<Dashboard />)} />
+              <Route path="/commute" element={U(<Commute />)} />
               <Route path="/post" element={U(<PostRide />)} />
               <Route path="/find" element={U(<FindRides />)} />
               <Route path="/rides" element={U(<MyRides />)} />
-              <Route path="/rides/:id" element={<RideDetail />} />
+              <Route path="/rides/:id" element={<RideOverview />} />
+              <Route path="/rides/:id/carpool" element={<RideDetail />} />
+              <Route path="/rides/:id/reserve" element={U(<Reserve />)} />
               <Route path="/vehicles" element={U(<Vehicles />)} />
               <Route path="/payments" element={U(<Payments />)} />
               <Route path="/notifications" element={<NotificationsPage />} />

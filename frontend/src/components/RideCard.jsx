@@ -1,53 +1,62 @@
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import Icon from './Icon'
-import { Avatar, RouteLine, Stars, StatusPill } from './ui'
-import { inr, fmtDay, fmtTime, VEHICLE_ICON } from '../utils/helpers'
+import { Avatar, StatusPill } from './ui'
+import { inr, fmtTime } from '../utils/helpers'
+
+export const placeName = (p) => p?.address?.split(',')[0] || p?.city || '—'
+export const dayLine = (d) => new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }).toUpperCase()
+
+export function RouteDots({ origin, destination }) {
+  return (
+    <div className="dots">
+      <div><span className="truncate">{placeName(origin)}</span></div>
+      <div><span className="truncate">{placeName(destination)}</span></div>
+    </div>
+  )
+}
+
+/** Booked seats show the co-rider (when the API sends them); free seats show a seat icon. */
+export function Seats({ ride }) {
+  const total = ride.seatsAvailable || 1
+  const booked = ride.seatsBooked || 0
+  const people = (ride.matches || []).filter(m => ['accepted', 'completed'].includes(m.status) && m.user?.name)
+  return (
+    <div className="seats" title={`${Math.max(0, total - booked)} of ${total} seats free`}>
+      {Array.from({ length: Math.min(total, 6) }, (_, i) => i < people.length
+        ? <Avatar key={i} user={people[i].user} size={26} />
+        : <span key={i} className="seat" style={i < booked ? { background: 'var(--navy)', color: '#fff' } : undefined}><Icon name="user" size={13} /></span>)}
+    </div>
+  )
+}
 
 export default function RideCard({ ride, match, action, showStatus = false, to }) {
+  const navigate = useNavigate()
   const p = ride.postedBy || {}
-  const seatsLeft = Math.max(0, (ride.seatsAvailable || 0) - (ride.seatsBooked || 0))
-  const body = (
-    <>
-      <div className="row">
-        <Avatar user={p} size={42} />
+  return (
+    <div className="pool" onClick={to ? () => navigate(to) : undefined} style={{ cursor: to ? 'pointer' : undefined }}>
+      <div className="between" style={{ alignItems: 'flex-start' }}>
         <div className="grow">
-          <div className="row" style={{ gap: 6 }}>
-            <span className="bold truncate">{p.name || 'You'}</span>
-            {p.verificationStatus === 'approved' && <span className="verified"><Icon name="shield" size={14} /></span>}
+          <div className="row" style={{ gap: 8 }}>
+            <Avatar user={p} size={28} />
+            {to ? <Link to={to} className="bold small truncate" onClick={e => e.stopPropagation()}>{p.name || 'You'}</Link> : <span className="bold small truncate">{p.name || 'You'}</span>}
+            {p.verificationStatus === 'approved' && <span className="verified"><Icon name="shield" size={13} /></span>}
           </div>
-          <div className="row tiny faint" style={{ gap: 8 }}>
-            <Stars value={p.rating} size={12} />
-            <span>· {p.totalRides || 0} rides</span>
-          </div>
+          <div className="dep-label">Departure · ⭐ {(p.rating || 5).toFixed(1)}</div>
+          <div className="city truncate">{placeName(ride.origin)}</div>
+          <div className="tiny muted truncate">to {placeName(ride.destination)}</div>
+          <div className="small bold" style={{ marginTop: 6 }}>{dayLine(ride.departureTime)} &nbsp; {fmtTime(ride.departureTime)}</div>
         </div>
-        {match?.routeMatch != null
-          ? <div className="match-ring" style={{ '--p': match.routeMatch }} title="Match score"><span>{match.routeMatch}%</span></div>
-          : showStatus ? <StatusPill status={ride.status} />
-          : <span className={`pill ${ride.role === 'driver' ? 'pill-primary' : 'pill-accent'}`}>{ride.role === 'driver' ? 'Offering' : 'Needs lift'}</span>}
-      </div>
-
-      <RouteLine origin={ride.origin} destination={ride.destination} />
-
-      <div className="meta">
-        <span><Icon name="calendar" size={14} />{fmtDay(ride.departureTime)}, {fmtTime(ride.departureTime)}</span>
-        {ride.estimatedDistance != null && <span><Icon name="route" size={14} />{ride.estimatedDistance} km</span>}
-        {ride.role === 'driver' && <span><Icon name="users" size={14} />{seatsLeft} seat{seatsLeft === 1 ? '' : 's'} left</span>}
-        {ride.vehicle && <span>{VEHICLE_ICON[ride.vehicle.type] || '🚗'} {ride.vehicle.brand} {ride.vehicle.model}</span>}
-        {match?.originDist != null && <span><Icon name="pin" size={14} />{match.originDist.toFixed(1)} km from you</span>}
-        {ride.preferences?.femaleOnly && <span style={{ color: 'var(--accent)' }}><Icon name="female" size={14} />Women only</span>}
-        {ride.preferences?.acRequired && <span><Icon name="snow" size={14} />AC</span>}
-      </div>
-
-      <div className="between" style={{ paddingTop: 12, borderTop: '1px solid var(--border)' }}>
-        <div>
-          <div className="tiny faint bold" style={{ textTransform: 'uppercase', letterSpacing: '0.06em' }}>Per person</div>
-          <div className="fare">{inr(ride.farePerPerson)}</div>
+        <div className="pool-price">
+          <b>{inr(ride.farePerPerson)}</b><small>per seat</small>
+          {showStatus && <div className="mt-8"><StatusPill status={ride.status} /></div>}
+          {match?.routeMatch != null && <div className="mt-8"><span className="pill pill-primary">{match.routeMatch}% match</span></div>}
+          {ride.role === 'rider' && <div className="mt-8"><span className="pill pill-accent">Needs lift</span></div>}
         </div>
-        {action || <span className="btn btn-soft btn-sm">View <Icon name="chevronRight" size={16} /></span>}
       </div>
-    </>
+      <div className="between mt-8" style={{ minHeight: 30 }}>
+        {ride.role === 'driver' ? <Seats ride={ride} /> : <span />}
+        {action && <span onClick={e => e.stopPropagation()}>{action}</span>}
+      </div>
+    </div>
   )
-  return to
-    ? <Link to={to} className="card hoverable ride-card">{body}</Link>
-    : <div className="card ride-card">{body}</div>
 }

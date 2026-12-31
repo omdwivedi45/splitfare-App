@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { useAuth } from '../utils/AuthContext'
 import api from '../utils/api'
@@ -7,11 +7,13 @@ import Icon from '../components/Icon'
 import LocationInput from '../components/LocationInput'
 import RideCard from '../components/RideCard'
 import { Empty, Skeletons } from '../components/ui'
+import DateTimePicker from '../components/DateTimePicker'
+import { BackButton, useMenu } from '../components/Screen'
 import { toLocalInput, errMsg } from '../utils/helpers'
 
 const DAY_CHIPS = () => {
   const d0 = new Date(); const d1 = new Date(); d1.setDate(d0.getDate() + 1); const d2 = new Date(); d2.setDate(d0.getDate() + 2)
-  const iso = d => d.toISOString().slice(0, 10)
+  const iso = d => toLocalInput(d).slice(0, 10)
   return [['Any day', ''], ['Today', iso(d0)], ['Tomorrow', iso(d1)], [d2.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric' }), iso(d2)]]
 }
 
@@ -19,9 +21,12 @@ export default function FindRides() {
   const { user } = useAuth()
   const canDrive = ['driver', 'both'].includes(user.role)
   const [lookingFor, setLookingFor] = useState('seat') // seat → driver rides; passengers → rider requests
-  const [origin, setOrigin] = useState(null)
-  const [destination, setDestination] = useState(null)
-  const [when, setWhen] = useState(toLocalInput(new Date()))
+  const preset = useLocation().state // route chosen on the home screen
+  const openMenu = useMenu()
+  const navigate = useNavigate()
+  const [origin, setOrigin] = useState(preset?.origin || null)
+  const [destination, setDestination] = useState(preset?.destination || null)
+  const [when, setWhen] = useState(preset?.when || toLocalInput(new Date()))
   const [radius, setRadius] = useState(5)
   const [matches, setMatches] = useState(null)   // route-search results
   const [feed, setFeed] = useState(null)         // browse results
@@ -60,6 +65,8 @@ export default function FindRides() {
     } catch (err) { toast.error(errMsg(err, 'Search failed')) } finally { setLoading(false) }
   }
 
+  useEffect(() => { if (preset?.origin && preset?.destination) search() }, [])
+
   const request = async (rideId) => {
     setRequested(r => ({ ...r, [rideId]: 'busy' }))
     try {
@@ -74,75 +81,77 @@ export default function FindRides() {
 
   const actionFor = (ride) => {
     const st = requested[ride._id]
-    if (st === 'done') return <span className="pill pill-success" style={{ height: 34 }}><Icon name="check" size={14} />Requested</span>
+    const join = () => ride.role === 'driver' ? navigate(`/rides/${ride._id}/reserve`) : request(ride._id)
     return (
-      <button className="btn btn-primary btn-sm" disabled={st === 'busy'} onClick={(e) => { e.preventDefault(); request(ride._id) }}>
-        {st === 'busy' ? <span className="spinner" /> : lookingFor === 'seat' ? 'Request seat' : 'Offer lift'}
+      <button className="btn btn-thin btn-sm" style={{ minWidth: 76 }} disabled={!!st} onClick={join}>
+        {st === 'busy' ? <span className="spinner" /> : st === 'done' ? 'Requested ✓' : ride.role === 'driver' ? 'Join' : 'Offer lift'}
       </button>
     )
   }
 
   const list = matches ? matches.map(m => ({ ride: m.ride, match: m })) : (feed || []).map(r => ({ ride: r }))
+  const swap = () => { setOrigin(destination); setDestination(origin); setMatches(null) }
+  const busy = (matches === null && feed === null) || loading
 
   return (
-    <div>
-      <div className="page-head">
-        <div><div className="eyebrow">Discover</div><h1>Find a ride</h1><p>Search your exact route for the best matches, or browse everything leaving soon.</p></div>
-        <Link to="/post" className="btn btn-outline"><Icon name="plus" size={17} />Post your own</Link>
-      </div>
+    <>
+      <header className="screen-head" style={{ gridTemplateColumns: '40px 1fr 40px', alignItems: 'start', boxShadow: 'var(--shadow-sm)' }}>
+        <BackButton to="/dashboard" />
+        <div className="route-fields">
+          <LocationInput value={origin} onChange={setOrigin} placeholder="From" icon="pin" saved={user.savedPlaces || []} />
+          <LocationInput value={destination} onChange={setDestination} placeholder="Where to?" icon="flag" saved={user.savedPlaces || []} />
+          <button type="button" className="swap-btn" onClick={swap} aria-label="Swap"><Icon name="swap" size={16} style={{ transform: 'rotate(90deg)' }} /></button>
+        </div>
+        <button type="button" className="icon-btn" onClick={openMenu} aria-label="Menu"><Icon name="menu" /></button>
+      </header>
 
-      <form className="card card-pad mb-24" onSubmit={search}>
+      <main className="screen">
+        <h2 style={{ fontSize: '1.2rem', margin: '14px 0 12px' }}>Carpooling</h2>
         {canDrive && (
-          <div className="seg mb-16" style={{ maxWidth: 420 }}>
-            <button type="button" className={lookingFor === 'seat' ? 'on' : ''} onClick={() => { setLookingFor('seat'); setMatches(null) }}><Icon name="user" size={17} />I need a seat</button>
-            <button type="button" className={lookingFor === 'passengers' ? 'on' : ''} onClick={() => { setLookingFor('passengers'); setMatches(null) }}><Icon name="car" size={17} />Find passengers</button>
+          <div className="seg mb-8">
+            <button type="button" className={lookingFor === 'seat' ? 'on' : ''} onClick={() => { setLookingFor('seat'); setMatches(null) }}>I need a seat</button>
+            <button type="button" className={lookingFor === 'passengers' ? 'on' : ''} onClick={() => { setLookingFor('passengers'); setMatches(null) }}>Find passengers</button>
           </div>
         )}
-        <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, alignItems: 'end' }}>
-          <div><label className="label">From</label><LocationInput value={origin} onChange={setOrigin} placeholder="Pickup area" icon="pin" saved={user.savedPlaces || []} /></div>
-          <div><label className="label">To</label><LocationInput value={destination} onChange={setDestination} placeholder="Destination" icon="flag" saved={user.savedPlaces || []} /></div>
-          <div><label className="label">Around</label><div className="input-icon"><Icon name="clock" size={18} /><input className="input" type="datetime-local" value={when} onChange={e => setWhen(e.target.value)} /></div></div>
-          <button className="btn btn-primary btn-lg" disabled={loading} style={{ height: 46 }}>{loading ? <span className="spinner" /> : <><Icon name="search" size={18} />Search route</>}</button>
+        <div className="row mt-8" style={{ gap: 8 }}>
+          <div className="grow"><DateTimePicker value={when} onChange={setWhen} /></div>
+          <button type="button" className="btn btn-primary" style={{ height: 46 }} onClick={search} disabled={loading}>Search</button>
         </div>
-        <div className="row-wrap mt-16 small muted">
-          <span>Within</span>
-          {[2, 5, 10].map(r => <span key={r} className={`chip ${radius === r ? 'on' : ''}`} style={{ height: 30 }} onClick={() => setRadius(r)}>{r} km</span>)}
-          <span>of pickup & drop · ±4 hours</span>
+        <div className="chip-scroll mt-8">
+          {[2, 5, 10].map(r => <span key={r} className={`chip ${radius === r ? 'on' : ''}`} style={{ height: 28 }} onClick={() => setRadius(r)}>Within {r} km</span>)}
         </div>
-      </form>
 
-      {matches ? (
-        <div className="between mb-16">
-          <div className="section-title" style={{ margin: 0 }}><span className="row" style={{ gap: 8 }}><span className="live-dot" />{matches.length} match{matches.length === 1 ? '' : 'es'} on your route</span></div>
-          <button className="btn btn-ghost btn-sm" onClick={() => setMatches(null)}><Icon name="x" size={15} />Clear search</button>
-        </div>
-      ) : (
-        <div className="between mb-16" style={{ flexWrap: 'wrap' }}>
-          <div className="chip-scroll">
-            {DAY_CHIPS().map(([l, v]) => <span key={l} className={`chip ${day === v ? 'on' : ''}`} onClick={() => setDay(v)}>{l}</span>)}
+        <div className="between" style={{ margin: '18px 0 12px' }}>
+          <div>
+            <h2 style={{ fontSize: '1.05rem' }}>{matches ? 'On your route' : DAY_CHIPS().find(([, v]) => v === day)?.[0] === 'Any day' ? 'Upcoming' : DAY_CHIPS().find(([, v]) => v === day)?.[0]}</h2>
+            <div className="tiny faint">{busy ? 'Looking for rides…' : `${list.length} ride${list.length === 1 ? '' : 's'} available`}</div>
           </div>
-          <div className="input-icon" style={{ minWidth: 220, flex: '0 1 300px' }}>
-            <Icon name="search" size={17} />
-            <input className="input" style={{ height: 40 }} placeholder="Filter by area or city…" value={q} onChange={e => setQ(e.target.value)} />
-          </div>
+          {matches && <button className="btn btn-ghost btn-sm" onClick={() => setMatches(null)}>Clear search</button>}
         </div>
-      )}
 
-      {(matches === null && feed === null) || loading ? <div className="grid g-auto">{[1, 2, 3].map(i => <div key={i} className="skeleton" style={{ height: 290 }} />)}</div>
-        : list.length === 0 ? (
-          <div className="card">
-            <Empty icon="search" title={matches ? 'No matches on this route yet' : 'No rides found'}
-              text={matches ? 'Try a wider radius or a different time — or post your trip so others can find you.' : 'Nothing leaving soon with these filters. Post your own trip and get notified when someone joins.'}
-              action={<Link to="/post" className="btn btn-primary"><Icon name="plus" size={17} />Post this trip</Link>} />
-          </div>
-        ) : (
+        {!matches && (
           <>
-            <div className="grid g-auto">
-              {list.map(({ ride, match }) => <RideCard key={ride._id} ride={ride} match={match} to={`/rides/${ride._id}`} action={actionFor(ride)} />)}
+            <div className="chip-scroll mb-8">
+              {DAY_CHIPS().map(([l, v]) => <span key={l} className={`chip ${day === v ? 'on' : ''}`} onClick={() => setDay(v)}>{l}</span>)}
             </div>
-            {!matches && page < pages && <div className="center mt-24"><button className="btn btn-outline" onClick={() => setPage(p => p + 1)}>Load more</button></div>}
+            <input className="input mb-16" placeholder="Filter by area or city…" value={q} onChange={e => setQ(e.target.value)} />
           </>
         )}
-    </div>
+
+        {busy ? <div className="stack">{[1, 2, 3].map(i => <div key={i} className="skeleton" style={{ height: 170 }} />)}</div>
+          : list.length === 0 ? (
+            <Empty icon="search" title={matches ? 'No matches on this route yet' : 'No rides found'}
+              text={matches ? 'Try a wider radius or another time, or post your trip so others can find you.' : 'Nothing leaving soon. Post your own trip and get notified when someone joins.'}
+              action={<Link to="/post" className="btn btn-primary">Post this trip</Link>} />
+          ) : (
+            <>
+              <div className="stack">
+                {list.map(({ ride, match }) => <RideCard key={ride._id} ride={ride} match={match} to={`/rides/${ride._id}`} action={actionFor(ride)} />)}
+              </div>
+              {!matches && page < pages && <div className="center mt-24"><button className="btn btn-line" onClick={() => setPage(p => p + 1)}>Load more</button></div>}
+            </>
+          )}
+      </main>
+    </>
   )
 }

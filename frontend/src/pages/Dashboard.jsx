@@ -1,17 +1,16 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { useAuth } from '../utils/AuthContext'
 import { useSocketEvent } from '../utils/SocketContext'
 import api from '../utils/api'
 import Icon from '../components/Icon'
+import { CarArt } from '../components/Art'
 import { Avatar, Empty, RouteLine, Skeletons, StatTile, StatusPill, Stars } from '../components/ui'
-import { inr, fmtDay, fmtTime, countdown, firstName, errMsg, routeTitle } from '../utils/helpers'
-
-function greet() {
-  const h = new Date().getHours()
-  return h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'
-}
+import MapView from '../components/MapView'
+import LocationInput from '../components/LocationInput'
+import { useMenu } from '../components/Screen'
+import { inr, fmtDay, fmtTime, firstName, errMsg, routeTitle, getCurrentPosition, reverseGeocode } from '../utils/helpers'
 
 function ActivityChart({ months }) {
   if (months.every(m => !m.spent && !m.earned && !m.rides)) {
@@ -46,8 +45,30 @@ export default function Dashboard() {
   const [pending, setPending] = useState([])
   const [insights, setInsights] = useState(null)
   const [busy, setBusy] = useState('')
+  const [origin, setOrigin] = useState(null)
+  const [destination, setDestination] = useState(null)
+  const [route, setRoute] = useState(null)
+  const [locating, setLocating] = useState(false)
+  const [notice, setNotice] = useState(() => !sessionStorage.getItem('sf_notice'))
+  const [nearby, setNearby] = useState([])
+  const openMenu = useMenu()
+  const navigate = useNavigate()
+
+  const locate = async () => {
+    setLocating(true)
+    try {
+      const { lat, lng } = await getCurrentPosition()
+      setOrigin(await reverseGeocode(lat, lng))
+    } catch (e) { toast.error(e.message) } finally { setLocating(false) }
+  }
+  const swap = () => { setOrigin(destination); setDestination(origin) }
+  const search = () => {
+    if (!origin || !destination) return toast.error('Choose where from and where to')
+    navigate('/find', { state: { origin, destination } })
+  }
 
   const load = () => {
+    api.get('/rides/browse', { params: { role: 'driver', limit: 6 } }).then(r => setNearby(r.data.rides)).catch(() => {})
     api.get('/rides/upcoming').then(r => setUpcoming(r.data.rides)).catch(() => setUpcoming([]))
     api.get('/matches/pending').then(r => setPending(r.data.pending)).catch(() => {})
     api.get('/users/me/insights').then(r => setInsights(r.data)).catch(() => {})
@@ -69,21 +90,72 @@ export default function Dashboard() {
   const verification = user.verificationStatus === 'approved' ? 'approved' : !user.govIdType ? 'none' : user.verificationStatus
   const isDriver = ['driver', 'both'].includes(user.role)
 
+  const featured = nearby[0]
+  const fp = featured?.postedBy
+
   return (
-    <div className="stack" style={{ gap: 22 }}>
-      {/* Hero */}
-      <div className="hero-card card-pad rise" style={{ padding: 'clamp(20px, 4vw, 32px)' }}>
-        <div className="small" style={{ opacity: 0.85, fontWeight: 600 }}>{greet()},</div>
-        <h1 style={{ fontSize: 'clamp(1.6rem, 4vw, 2.2rem)', color: '#fff', margin: '2px 0 6px' }}>{firstName(user.name)} 👋</h1>
-        <p style={{ opacity: 0.9, maxWidth: 460 }}>
-          {next ? <>Your next trip is <b>{countdown(next.departureTime)}</b>.</> : 'Where are you headed today? Share a ride and split the cost.'}
-        </p>
-        <div className="row-wrap mt-16">
-          <Link to="/find" className="btn btn-white"><Icon name="search" size={18} />Find a ride</Link>
-          <Link to="/post" className="btn btn-glass"><Icon name="plus" size={18} />{isDriver ? 'Offer seats' : 'Request a ride'}</Link>
+    <div className="violet">
+      <div className="vhome">
+        <div className="vhome-map">
+          <MapView origin={origin} destination={destination} onRoute={setRoute} height="100%" clean cars={nearby.map(r => r.origin)} />
+          <div className="vhome-top">
+            <div className="vhome-btns">
+              <button className="icon-btn round" onClick={openMenu} aria-label="Menu"><Icon name="menu" /></button>
+              <button className="icon-btn round" onClick={() => navigate('/')} aria-label="Back"><Icon name="arrowLeft" /></button>
+            </div>
+            <div className="route-card">
+              <div className="route-marks">
+                <span className="mk-sq" /><LocationInput value={origin} onChange={setOrigin} placeholder="Where from?" saved={user.savedPlaces || []} />
+                <span className="mk-line" /><div className="divider" />
+                <span className="mk-tri" /><LocationInput value={destination} onChange={setDestination} placeholder="Where to?" saved={user.savedPlaces || []} />
+              </div>
+              <button className="lilac-strip" onClick={search}>
+                {route ? <>Fastest route <b>{Math.round(route.minutes)}m ({route.km.toFixed(1)}km)</b> · Find rides ›</> : <>Pick two places to <b>find rides</b></>}
+              </button>
+            </div>
+          </div>
+          <div className="vhome-bottom">
+            <button className="icon-btn round" onClick={locate} aria-label="Use my location">{locating ? <span className="spinner" /> : <Icon name="crosshair" />}</button>
+            {notice && (
+              <div className="vtoast"><Icon name="shield" size={18} />Every pickup is OTP verified
+                <button onClick={() => { sessionStorage.setItem('sf_notice', '1'); setNotice(false) }} aria-label="Dismiss"><Icon name="x" size={16} /></button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="vsheet">
+          <div className="handle" />
+          {featured ? (
+            <>
+              <div className="between">
+                <Link to={`/rides/${featured._id}`}>
+                  <span className="plate">{featured.vehicle?.plateNumber || inr(featured.farePerPerson)}</span>
+                  <div className="tiny muted mt-8">{featured.vehicle ? `${featured.vehicle.brand} ${featured.vehicle.model} · ${featured.vehicle.color}` : routeTitle(featured)}</div>
+                  <div className="tiny faint">{fmtDay(featured.departureTime)}, {fmtTime(featured.departureTime)} · {inr(featured.farePerPerson)}</div>
+                </Link>
+                <CarArt width={110} />
+              </div>
+              <div className="row mt-16">
+                <Link to={`/u/${fp._id}`}><Avatar user={fp} size={38} /></Link>
+                <div className="grow"><div className="bold small truncate">{fp.name}</div><div className="tiny faint"><span style={{ color: '#f5b301' }}>★</span> {(fp.rating || 5).toFixed(1)} · {fp.ratingCount || 0} ratings</div></div>
+                <Link to={`/rides/${featured._id}/carpool`} className="chat-dot" aria-label="Messages"><Icon name="message" size={17} /></Link>
+                <Link to={`/rides/${featured._id}/reserve`} className="btn btn-primary btn-sm btn-pill">RSVP a seat</Link>
+              </div>
+            </>
+          ) : (
+            <div className="text-center">
+              <div className="bold">No rides nearby yet</div>
+              <p className="tiny faint mt-8 mb-16">Post your trip and get notified when someone joins.</p>
+              <Link to="/post" className="btn btn-primary btn-block btn-pill">{isDriver ? 'Offer seats' : 'Request a ride'}</Link>
+            </div>
+          )}
         </div>
       </div>
 
+      <div className="screen" style={{ paddingTop: 8 }}>
+        {isDriver && featured && <Link to="/post" className="btn btn-line btn-block mb-16">Offer seats</Link>}
+        <div className="stack">
       {/* Nudges */}
       {verification === 'none' && <div className="banner info"><Icon name="shield" />Get a verified badge — riders trust verified profiles 3× more.<Link to="/profile?tab=verify">Verify now</Link></div>}
       {verification === 'rejected' && <div className="banner danger"><Icon name="alert" />Your verification was rejected. Please re-submit clear documents.<Link to="/profile?tab=verify">Re-submit</Link></div>}
@@ -177,20 +249,8 @@ export default function Dashboard() {
             </div>
           </Link>
 
-          {/* Quick links */}
-          <div className="card">
-            {[
-              { to: '/vehicles', icon: 'car', tone: 'primary', t: 'Your vehicles', s: isDriver ? 'Add or manage cars & bikes' : 'Have a vehicle? Start offering seats' },
-              { to: '/profile', icon: 'bookmark', tone: 'accent', t: 'Saved places', s: 'Home, work — fill routes in one tap' },
-              { to: '/profile?tab=safety', icon: 'shield', tone: 'success', t: 'Safety centre', s: user.emergencyContact?.phone ? `SOS contact: ${user.emergencyContact.name || user.emergencyContact.phone}` : 'Add an emergency contact' },
-            ].map(q => (
-              <Link key={q.t} to={q.to} className="list-row">
-                <div className={`list-icon tone-${q.tone}`}><Icon name={q.icon} /></div>
-                <div className="grow"><div className="bold small">{q.t}</div><div className="tiny faint">{q.s}</div></div>
-                <Icon name="chevronRight" size={16} className="faint" />
-              </Link>
-            ))}
-          </div>
+        </div>
+      </div>
         </div>
       </div>
     </div>

@@ -9,7 +9,7 @@ const { auth } = require('../middleware/auth');
 const { notify, notifyMany } = require('../utils/notify');
 const { getDistance, calculateFare, ROAD_FACTOR } = require('../utils/geo');
 
-const POSTER_FIELDS = 'name phone avatar rating ratingCount totalRides city verificationStatus gender';
+const POSTER_FIELDS = 'name phone avatar rating ratingCount totalRides city verificationStatus gender createdAt';
 const MATCH_FIELDS = 'name phone avatar rating ratingCount totalRides verificationStatus gender';
 
 const idEq = (a, b) => a && b && String(a._id || a) === String(b._id || b);
@@ -276,13 +276,16 @@ router.post('/:id/request', auth, async (req, res) => {
     const existing = ride.matches.find(m => idEq(m.user, req.user._id));
     if (existing && ['pending', 'accepted'].includes(existing.status)) return res.status(400).json({ message: 'Already requested' });
     if (existing && existing.status === 'rejected') return res.status(400).json({ message: 'The poster declined your earlier request' });
-    if (existing) { existing.status = 'pending'; existing.joinedAt = new Date(); }
-    else ride.matches.push({ user: req.user._id, status: 'pending', joinedAt: new Date() });
+    // A rider may book several seats at once; a lift offered to a rider is always one
+    const seats = ride.role === 'driver' ? Math.max(1, parseInt(req.body.seats) || 1) : 1;
+    if (seats > ride.seatsAvailable - ride.seatsBooked) return res.status(400).json({ message: 'Not enough seats left' });
+    if (existing) { existing.status = 'pending'; existing.seats = seats; existing.joinedAt = new Date(); }
+    else ride.matches.push({ user: req.user._id, status: 'pending', seats, joinedAt: new Date() });
     await ride.save();
 
     await notify(req.app.get('io'), ride.postedBy, {
       type: 'ride_request',
-      title: `${req.user.name} wants to join`,
+      title: `${req.user.name} wants ${seats > 1 ? `${seats} seats` : 'to join'}`,
       body: `${route(ride)} · ⭐ ${req.user.rating?.toFixed(1) || '5.0'}`,
       link: `/rides/${ride._id}`,
     });
@@ -302,11 +305,12 @@ router.post('/:id/accept/:userId', auth, async (req, res) => {
     const match = ride.matches.find(m => idEq(m.user, req.params.userId));
     if (!match) return res.status(404).json({ message: 'Request not found' });
     if (match.status === 'accepted') return res.status(400).json({ message: 'Already accepted' });
-    if (ride.seatsBooked >= ride.seatsAvailable) return res.status(400).json({ message: 'All seats are already booked' });
+    const need = match.seats || 1;
+    if (ride.seatsBooked + need > ride.seatsAvailable) return res.status(400).json({ message: 'Not enough seats left' });
 
     match.status = 'accepted';
     match.otp = makeOtp();
-    ride.seatsBooked += 1;
+    ride.seatsBooked += need;
     if (ride.seatsBooked >= ride.seatsAvailable) {
       ride.status = 'matched';
       // Auto-decline the rest once full
@@ -318,7 +322,7 @@ router.post('/:id/accept/:userId', auth, async (req, res) => {
     const { payer, receiver } = payerReceiver(ride, match.user);
     await Payment.findOneAndUpdate(
       { ride: ride._id, payer },
-      { $setOnInsert: { ride: ride._id, payer, receiver, amount: ride.farePerPerson, status: 'created' } },
+      { $setOnInsert: { ride: ride._id, payer, receiver, amount: ride.farePerPerson * need, status: 'created' } },
       { upsert: true, new: true }
     );
 
@@ -370,9 +374,10 @@ router.post('/:id/leave', auth, async (req, res) => {
     if (!['posted', 'matched'].includes(ride.status)) return res.status(400).json({ message: 'Ride already started' });
 
     const wasAccepted = ride.matches[idx].status === 'accepted';
+    const seats = ride.matches[idx].seats || 1;
     ride.matches.splice(idx, 1);
     if (wasAccepted) {
-      ride.seatsBooked = Math.max(0, ride.seatsBooked - 1);
+      ride.seatsBooked = Math.max(0, ride.seatsBooked - seats);
       if (ride.status === 'matched') ride.status = 'posted';
       const { payer } = payerReceiver(ride, req.user._id);
       await Payment.deleteOne({ ride: ride._id, payer, status: 'created' });
@@ -456,7 +461,7 @@ router.post('/:id/complete', auth, async (req, res) => {
     const everyone = [ride.postedBy, ...riders.map(m => m.user)];
     await User.updateMany({ _id: { $in: everyone } }, { $inc: { totalRides: 1, co2Saved: co2 } });
     if (ride.vehicle) {
-      await Vehicle.findByIdAndUpdate(ride.vehicle, { $inc: { totalRides: 1, totalEarnings: ride.farePerPerson * riders.length } });
+      await Vehicle.findByIdAndUpdate(ride.vehicle, { $inc: { totalRides: 1, totalEarnings: ride.farePerPerson * riders.reduce((n, m) => n + (m.seats || 1), 0) } });
     }
 
     const io = req.app.get('io');

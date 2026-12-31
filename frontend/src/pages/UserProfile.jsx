@@ -2,8 +2,40 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import api from '../utils/api'
 import Icon from '../components/Icon'
-import { Avatar, Loader, Stars, Empty } from '../components/ui'
-import { fmtDate, timeAgo } from '../utils/helpers'
+import { ScreenHead } from '../components/Screen'
+import { Avatar, Loader, Stars } from '../components/ui'
+import { fmtTime } from '../utils/helpers'
+
+const NEXT_DAYS = () => Array.from({ length: 14 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() + i); return d })
+
+function Availability({ rides }) {
+  const navigate = useNavigate()
+  const days = NEXT_DAYS()
+  const first = days.find(d => rides.some(r => new Date(r.departureTime).toDateString() === d.toDateString())) || days[0]
+  const [day, setDay] = useState(first.toDateString())
+  const slots = rides.filter(r => new Date(r.departureTime).toDateString() === day)
+
+  return (
+    <>
+      <div className="avail-tab">Availability</div>
+      <div className="avail-card">
+        <div className="between mb-16"><b className="small">RSVP A Seat</b><Icon name="calendar" size={18} className="faint" /></div>
+        <div className="day-chips mb-16">
+          {days.map(d => (
+            <button key={d.toDateString()} className={`day-chip ${d.toDateString() === day ? 'on' : ''}`} onClick={() => setDay(d.toDateString())}>
+              {d.toLocaleDateString('en-IN', { weekday: 'short' })}<b>{d.getDate()}</b>
+            </button>
+          ))}
+        </div>
+        {slots.length === 0 ? <p className="small faint text-center" style={{ padding: '14px 0' }}>No rides on this day.</p> : (
+          <div className="slots">
+            {slots.map(r => <button key={r._id} className="slot" disabled={r.status !== 'posted'} title={`${r.origin?.city} → ${r.destination?.city}`} onClick={() => navigate(`/rides/${r._id}`)}>{fmtTime(r.departureTime)}</button>)}
+          </div>
+        )}
+      </div>
+    </>
+  )
+}
 
 export default function UserProfile() {
   const { id } = useParams()
@@ -11,31 +43,35 @@ export default function UserProfile() {
   const [data, setData] = useState(null)
   useEffect(() => { api.get(`/users/${id}`).then(r => setData(r.data)).catch(() => navigate(-1)) }, [id])
   if (!data) return <Loader />
-  const { user, reviews } = data
+  const { user, reviews, upcoming = [], distanceShared = 0 } = data
+  const drives = ['driver', 'both'].includes(user.role)
+
   return (
-    <div className="content narrow" style={{ padding: 0 }}>
-      <button className="btn btn-ghost btn-sm mb-16" onClick={() => navigate(-1)}><Icon name="arrowLeft" size={16} />Back</button>
-      <div className="card card-pad mb-24" style={{ textAlign: 'center', background: 'var(--grad-soft)' }}>
-        <div className="center mb-16"><Avatar user={user} size={96} ring /></div>
-        <div className="row" style={{ justifyContent: 'center', gap: 8 }}><h1 style={{ fontSize: '1.5rem' }}>{user.name}</h1>{user.verificationStatus === 'approved' && <span className="pill pill-info"><Icon name="shield" size={12} />Verified</span>}</div>
-        <div className="muted small mt-8">{user.city || 'India'} · {user.role === 'both' ? 'Driver & rider' : user.role} · Joined {fmtDate(user.createdAt)}</div>
-        {user.bio && <p className="mt-16" style={{ maxWidth: 480, margin: '16px auto 0' }}>{user.bio}</p>}
-        <div className="grid g-3 mt-24" style={{ maxWidth: 480, margin: '24px auto 0', gridTemplateColumns: 'repeat(3, 1fr)' }}>
-          <div><div className="bold" style={{ fontSize: '1.4rem' }}>{(user.rating || 5).toFixed(1)}</div><div className="tiny faint">Rating</div></div>
-          <div><div className="bold" style={{ fontSize: '1.4rem' }}>{user.totalRides || 0}</div><div className="tiny faint">Trips</div></div>
-          <div><div className="bold" style={{ fontSize: '1.4rem' }}>{(user.co2Saved || 0).toFixed(0)}kg</div><div className="tiny faint">CO₂ saved</div></div>
+    <div className="violet">
+      <ScreenHead title={drives ? 'Meet your driver' : 'Meet your co-rider'} right={<span />} />
+      <main className="screen" style={{ padding: '6px 24px 32px' }}>
+        <div className="text-center">
+          <div className="meet-face"><Avatar user={user} size={104} /></div>
+          <h2 style={{ fontSize: '1.6rem' }}>{user.name}</h2>
+          <div className="row mt-8" style={{ justifyContent: 'center', gap: 6 }}><Stars value={user.rating} /><span className="small muted">· {user.ratingCount || 0} ratings</span></div>
         </div>
-      </div>
-      <div className="section-title">Reviews <span className="faint small">{user.ratingCount || 0} total</span></div>
-      <div className="card">
-        {reviews.length === 0 ? <Empty icon="star" title="No reviews yet" text="Reviews appear after completed trips." />
-          : reviews.map((r, i) => (
-            <div key={i} className="list-row" style={{ alignItems: 'flex-start' }}>
-              <Avatar user={r.from} size={36} />
-              <div className="grow"><div className="between"><span className="bold small">{r.from?.name || 'SplitFare user'}</span><Stars value={r.score} size={12} /></div>{r.comment && <div className="small muted mt-8">{r.comment}</div>}</div>
-            </div>
-          ))}
-      </div>
+
+        <div className="stat-pair" style={{ margin: '22px 0' }}>
+          <div><Icon name="car" /><span>{user.totalRides || 0}<small>Rides Shared</small></span></div>
+          <div><Icon name="navigation" /><span>{distanceShared.toLocaleString('en-IN')} KM<small>Distance Shared</small></span></div>
+        </div>
+
+        {drives && <Availability rides={upcoming} />}
+
+        {(user.bio || reviews.length > 0) && <div className="section-title mt-24">About &amp; reviews</div>}
+        {user.bio && <p className="small muted">{user.bio}</p>}
+        {reviews.map((r, i) => (
+          <div key={i} className="row" style={{ alignItems: 'flex-start', padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
+            <Avatar user={r.from} size={34} />
+            <div className="grow"><div className="between"><span className="bold small">{r.from?.name || 'SplitFare user'}</span><Stars value={r.score} size={12} /></div>{r.comment && <div className="small muted mt-8">{r.comment}</div>}</div>
+          </div>
+        ))}
+      </main>
     </div>
   )
 }

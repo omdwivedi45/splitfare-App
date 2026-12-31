@@ -63,7 +63,14 @@ router.get('/:id', auth, async (req, res) => {
     const reviews = rides.flatMap(r => r.ratings.filter(x => String(x.to) === String(user._id)))
       .slice(0, 10)
       .map(r => ({ score: r.score, comment: r.comment, from: r.from }));
-    res.json({ user, reviews });
+    // Open rides power the "Availability" panel; women-only rides stay hidden from others
+    const filter = { postedBy: user._id, status: { $in: ['posted', 'matched'] }, departureTime: { $gte: new Date() } };
+    if (req.user.gender !== 'female') filter['preferences.femaleOnly'] = { $ne: true };
+    const [upcoming, shared] = await Promise.all([
+      Ride.find(filter).select('departureTime status origin.city destination.city').sort({ departureTime: 1 }).limit(20),
+      Ride.aggregate([{ $match: { postedBy: user._id, status: 'completed' } }, { $group: { _id: null, km: { $sum: '$estimatedDistance' } } }]),
+    ]);
+    res.json({ user, reviews, upcoming, distanceShared: Math.round(shared[0]?.km || 0) });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

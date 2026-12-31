@@ -4,7 +4,7 @@ const ThemeContext = createContext(null)
 const media = () => window.matchMedia('(prefers-color-scheme: dark)')
 
 export function ThemeProvider({ children }) {
-  const [mode, setMode] = useState(() => localStorage.getItem('sf_theme') || 'system') // light | dark | system
+  const [mode, setMode] = useState(() => localStorage.getItem('sf_theme') || 'light') // light | dark | system
   const [resolved, setResolved] = useState(() => document.documentElement.dataset.theme || 'light')
 
   useEffect(() => {
@@ -12,7 +12,7 @@ export function ThemeProvider({ children }) {
       const dark = mode === 'dark' || (mode === 'system' && media().matches)
       const t = dark ? 'dark' : 'light'
       document.documentElement.dataset.theme = t
-      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0d0f17' : '#5046e5')
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#11151f' : '#5b48e0')
       setResolved(t)
     }
     apply()

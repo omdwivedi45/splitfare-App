@@ -6,6 +6,7 @@ import api from '../utils/api'
 import Icon from '../components/Icon'
 import LocationInput from '../components/LocationInput'
 import MapView from '../components/MapView'
+import DateTimePicker from '../components/DateTimePicker'
 import { inr, toLocalInput, estimateFare, errMsg, VEHICLE_ICON } from '../utils/helpers'
 
 const PREFS = [
@@ -94,10 +95,10 @@ export default function PostRide() {
 
           <div>
             <label className="label">Route</label>
-            <div style={{ position: 'relative' }} className="stack-sm">
-              <LocationInput value={origin} onChange={setOrigin} placeholder="Pickup — area, landmark…" icon="pin" saved={user.savedPlaces || []} />
-              <LocationInput value={destination} onChange={setDestination} placeholder="Drop — where to?" icon="flag" saved={user.savedPlaces || []} />
-              <button type="button" className="icon-btn bordered" onClick={swap} title="Swap" style={{ position: 'absolute', right: 52, top: 35, width: 32, height: 32, zIndex: 2, borderRadius: 10 }}><Icon name="swap" size={15} /></button>
+            <div className="route-fields">
+              <LocationInput value={origin} onChange={setOrigin} placeholder="Pickup: area, landmark…" icon="pin" saved={user.savedPlaces || []} />
+              <LocationInput value={destination} onChange={setDestination} placeholder="Drop: where to?" icon="flag" saved={user.savedPlaces || []} />
+              <button type="button" className="swap-btn" onClick={swap} aria-label="Swap"><Icon name="swap" size={16} style={{ transform: 'rotate(90deg)' }} /></button>
             </div>
           </div>
 
@@ -106,7 +107,7 @@ export default function PostRide() {
             <div className="chip-scroll mb-8">
               {quickTimes().map(([l, d]) => <span key={l} className={`chip ${when === toLocalInput(d) ? 'on' : ''}`} onClick={() => setWhen(toLocalInput(d))}>{l}</span>)}
             </div>
-            <div className="input-icon"><Icon name="calendar" size={18} /><input className="input" type="datetime-local" value={when} min={toLocalInput(new Date())} onChange={e => setWhen(e.target.value)} required /></div>
+            <DateTimePicker value={when} onChange={setWhen} />
           </div>
 
           {role === 'driver' && (
@@ -130,12 +131,12 @@ export default function PostRide() {
                     </div>
                   )}
               </div>
-              <div className="between">
-                <div><div className="label" style={{ marginBottom: 0 }}>Seats to offer</div><div className="tiny faint">Max {maxSeats} for this vehicle</div></div>
-                <div className="row" style={{ gap: 6 }}>
-                  <button type="button" className="icon-btn bordered" onClick={() => setSeats(s => Math.max(1, s - 1))} disabled={seats <= 1}>−</button>
-                  <span className="bold" style={{ width: 28, textAlign: 'center', fontSize: '1.2rem' }}>{seats}</span>
-                  <button type="button" className="icon-btn bordered" onClick={() => setSeats(s => Math.min(maxSeats, s + 1))} disabled={seats >= maxSeats}><Icon name="plus" size={16} /></button>
+              <div>
+                <label className="label">How many passengers can you take? <span className="faint">(max {maxSeats})</span></label>
+                <div className="stepper">
+                  <button type="button" onClick={() => setSeats(s => Math.max(1, s - 1))} disabled={seats <= 1} aria-label="Fewer seats">−</button>
+                  <span>{seats}</span>
+                  <button type="button" onClick={() => setSeats(s => Math.min(maxSeats, s + 1))} disabled={seats >= maxSeats} aria-label="More seats">+</button>
                 </div>
               </div>
             </>

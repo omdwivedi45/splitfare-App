@@ -40,6 +40,7 @@ const rideSchema = new mongoose.Schema({
   matches: [{
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     status: { type: String, enum: ['pending', 'accepted', 'rejected', 'completed'], default: 'pending' },
+    seats: { type: Number, default: 1, min: 1 },
     paymentStatus: { type: String, enum: ['pending', 'paid', 'refunded'], default: 'pending' },
     paymentId: { type: String, default: '' },
     otp: { type: String, default: '' },          // 4-digit boarding code shown to the rider
